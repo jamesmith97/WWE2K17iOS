@@ -1,5 +1,5 @@
-// The screen before the game: finds or asks for the disc image, checks that it is the supported
-// one, and opens the settings. It has its own window and runs before the runtime starts, so
+// The screen before the game: unpacks the disc image the player picks, checks the game's
+// files, tells how the phone is doing, and opens the settings. It has its own window and runs before the runtime starts, so
 // everything chosen here takes effect in the same launch.
 
 #pragma once
@@ -11,7 +11,7 @@
 // Nil when the app has no scene to show a window in.
 + (instancetype)launcher;
 
-// Returns the path of the disc image once the player starts the game. The launcher then stays on
+// Returns the folder with the game's files once the player starts the game. The launcher then stays on
 // screen, showing that the game is starting, until `dismiss`.
 - (NSString*)waitForPlay;
 

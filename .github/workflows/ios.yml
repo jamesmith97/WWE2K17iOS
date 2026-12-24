@@ -51,6 +51,8 @@ jobs:
           "$RUNNER_TEMP/touch_layout_test"
           c++ -std=c++20 tests/device_profile_test.cpp -o "$RUNNER_TEMP/device_profile_test"
           "$RUNNER_TEMP/device_profile_test"
+          c++ -std=c++20 tests/game_files_test.cpp -lz -o "$RUNNER_TEMP/game_files_test"
+          "$RUNNER_TEMP/game_files_test"
 
       - name: Translate the game
         id: translate
@@ -154,7 +156,7 @@ jobs:
       - name: Check the app's own code
         run: |
           status=0
-          for file in app_log launcher game_overlay performance_hud game_settings shader_store_sharing; do
+          for file in app_log device_status launcher game_overlay performance_hud game_settings shader_store_sharing; do
             xcrun --sdk iphoneos clang++ -target arm64-apple-ios18.0 -std=c++23 -fsyntax-only -Wall \
               -fexperimental-library -fno-char8_t -fobjc-arc -DREX_PHYSICAL_OFFSET_IN_CODE=1 \
               -Ilocal/rexglue-source/include -Ilocal/rexglue-sdk/include -I. \

@@ -13,6 +13,8 @@ void AppendGraphicsPreferences(std::vector<std::string>& arguments);
 // Sets the Metal driver's output size, upscaling and FXAA to the saved choices. UI thread, once the
 // driver runs.
 void ApplyPictureQuality();
+// The saved picture settings in a few words.
+NSString* PictureSummary();
 // The HUD is shown unless this preference is set.
 inline NSString* const kHideStatsPreference = @"HidePerformanceHUD";
 

@@ -1,6 +1,6 @@
-// Finds the game's program file in an Xbox 360 disc image, so the launcher can tell whether a
-// picked file is a disc this app was made from. The same reading as tools/verify_disc.py, kept
-// free of UIKit so it can be tested on any computer.
+// Reads the folders of an Xbox 360 disc image, so the launcher can tell whether a picked file is a
+// whole disc of the kind this app was made from, and unpack it. The same reading as
+// tools/verify_disc.py, kept free of UIKit so it can be tested on any computer.
 
 #pragma once
 
@@ -11,6 +11,7 @@
 #include <istream>
 #include <optional>
 #include <set>
+#include <string>
 #include <string_view>
 #include <vector>
 
@@ -46,10 +47,63 @@ inline uint32_t Little32(const uint8_t* from) {
   return Little16(from) | static_cast<uint32_t>(Little16(from + 2)) << 16;
 }
 
-// Where default.xex lies in the image, or nothing if this is not an Xbox 360 disc image.
-inline std::optional<Extent> FindExecutable(std::istream& image) {
-  constexpr std::string_view wanted = "default.xex";
-  constexpr size_t kEntry = 14;
+struct Entry {
+  std::string name;
+  Extent extent;
+  bool folder = false;
+};
+
+// The entries of one folder, a binary tree of entries that name each other by position. Nothing if
+// the image ends inside it.
+inline std::optional<std::vector<Entry>> ReadFolder(std::istream& image, uint64_t partition,
+                                                    const Extent& folder) {
+  constexpr size_t kHeader = 14;
+  constexpr uint8_t kFolderAttribute = 0x10;
+  const uint32_t size = folder.length;
+  std::vector<uint8_t> table(size);
+  if (size > kMaxDirectory || !ReadAt(image, folder.offset, table.data(), size)) {
+    return std::nullopt;
+  }
+  std::vector<Entry> entries;
+  std::vector<size_t> pending{0};
+  std::set<size_t> visited;
+  while (!pending.empty()) {
+    const size_t at = pending.back();
+    pending.pop_back();
+    if (at + kHeader > size || !visited.insert(at).second) {
+      continue;
+    }
+    const uint8_t* entry = &table[at];
+    const uint16_t left = Little16(entry);
+    const uint16_t right = Little16(entry + 2);
+    if (left == 0xFFFF) {
+      if (at % kSector) {
+        pending.push_back((at / kSector + 1) * kSector);
+      }
+      continue;
+    }
+    const size_t name = entry[13];
+    if (name != 0 && at + kHeader + name <= size) {
+      entries.push_back({std::string(reinterpret_cast<const char*>(entry + kHeader), name),
+                         {partition + Little32(entry + 4) * kSector, Little32(entry + 8)},
+                         (entry[12] & kFolderAttribute) != 0});
+    }
+    for (const uint16_t child : {left, right}) {
+      if (child) {
+        pending.push_back(size_t(child) * 4);
+      }
+    }
+  }
+  return entries;
+}
+
+struct Root {
+  uint64_t partition = 0;
+  Extent folder;
+};
+
+// The image's root folder, or nothing if this is not an Xbox 360 disc image.
+inline std::optional<Root> FindRoot(std::istream& image) {
   for (const uint64_t partition : kPartitions) {
     std::array<uint8_t, 28> head;
     if (!ReadAt(image, partition + 32 * kSector, head.data(), head.size()) ||
@@ -60,44 +114,84 @@ inline std::optional<Extent> FindExecutable(std::istream& image) {
     if (size == 0 || size > kMaxDirectory) {
       return std::nullopt;
     }
-    std::vector<uint8_t> table(size);
-    if (!ReadAt(image, partition + Little32(&head[20]) * kSector, table.data(), size)) {
-      return std::nullopt;
-    }
-    // The root folder is a binary tree of entries that name each other by position.
-    std::vector<size_t> pending{0};
-    std::set<size_t> visited;
-    while (!pending.empty()) {
-      const size_t at = pending.back();
-      pending.pop_back();
-      if (at + kEntry > size || !visited.insert(at).second) {
-        continue;
-      }
-      const uint8_t* entry = &table[at];
-      const uint16_t left = Little16(entry);
-      const uint16_t right = Little16(entry + 2);
-      if (left == 0xFFFF) {
-        if (at % kSector) {
-          pending.push_back((at / kSector + 1) * kSector);
-        }
-        continue;
-      }
-      const size_t name = entry[13];
-      if (name == wanted.size() && at + kEntry + name <= size &&
-          std::equal(wanted.begin(), wanted.end(), entry + kEntry, [](char a, uint8_t b) {
-            return a == (b >= 'A' && b <= 'Z' ? b + 32 : b);
-          })) {
-        return Extent{partition + Little32(entry + 4) * kSector, Little32(entry + 8)};
-      }
-      for (const uint16_t child : {left, right}) {
-        if (child) {
-          pending.push_back(size_t(child) * 4);
-        }
-      }
-    }
-    return std::nullopt;
+    return Root{partition, {partition + Little32(&head[20]) * kSector, size}};
   }
   return std::nullopt;
+}
+
+// Where default.xex lies in the image, or nothing if it has none.
+inline std::optional<Extent> FindExecutable(std::istream& image) {
+  constexpr std::string_view wanted = "default.xex";
+  const auto root = FindRoot(image);
+  const auto entries = root ? ReadFolder(image, root->partition, root->folder) : std::nullopt;
+  if (!entries) {
+    return std::nullopt;
+  }
+  for (const Entry& entry : *entries) {
+    if (!entry.folder && std::ranges::equal(entry.name, wanted, [](char a, char b) {
+          return (a >= 'A' && a <= 'Z' ? a + 32 : a) == b;
+        })) {
+      return entry.extent;
+    }
+  }
+  return std::nullopt;
+}
+
+struct File {
+  std::string path;  // with '/', from the disc's root
+  Extent extent;
+};
+
+struct Contents {
+  std::vector<File> files;
+  uint64_t bytes = 0;   // of all the files
+  // The size the image must have to hold everything that was found. Larger than the image when it
+  // is cut off; folders past its end are not listed then.
+  uint64_t needed = 0;
+};
+
+// Every file on the disc, or nothing if this is not an Xbox 360 disc image.
+inline std::optional<Contents> List(std::istream& image) {
+  const auto root = FindRoot(image);
+  if (!root) {
+    return std::nullopt;
+  }
+  Contents contents;
+  std::vector<File> folders{{"", root->folder}};
+  std::set<uint64_t> visited;
+  while (!folders.empty()) {
+    const File folder = std::move(folders.back());
+    folders.pop_back();
+    if (!visited.insert(folder.extent.offset).second) {
+      continue;
+    }
+    contents.needed = std::max(contents.needed, folder.extent.offset + folder.extent.length);
+    const auto entries = ReadFolder(image, root->partition, folder.extent);
+    if (!entries) {
+      continue;
+    }
+    for (const Entry& entry : *entries) {
+      // The names become paths on the phone.
+      if (entry.name.find_first_of(std::string_view("/\\\0", 3)) != std::string::npos ||
+          entry.name == "." || entry.name == "..") {
+        return std::nullopt;
+      }
+      File found{folder.path + entry.name, entry.extent};
+      if (entry.folder) {
+        found.path += '/';
+        if (entry.extent.length) {
+          folders.push_back(std::move(found));
+        }
+        continue;
+      }
+      if (entry.extent.length) {
+        contents.needed = std::max(contents.needed, entry.extent.offset + entry.extent.length);
+      }
+      contents.bytes += entry.extent.length;
+      contents.files.push_back(std::move(found));
+    }
+  }
+  return contents;
 }
 
 }  // namespace disc

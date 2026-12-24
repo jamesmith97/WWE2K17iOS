@@ -186,6 +186,15 @@ void TuneForDevice() {
   [preferences setObject:model forKey:kTunedModelPreference];
 }
 
+NSString* PictureSummary() {
+  if (!UsesMetalDriver()) {
+    return @"720p";
+  }
+  static NSString* const kNames[] = {@"720p", @"720p → 1080p", @"720p → เต็มจอ"};
+  const BOOL fxaa = [NSUserDefaults.standardUserDefaults boolForKey:kFxaaPreference];
+  return [kNames[PictureQuality()] stringByAppendingString:fxaa ? @" + FXAA" : @""];
+}
+
 void ApplyPictureQuality() {
   const auto setOutput = MetalFunction<bool (*)(uint32_t, bool)>("RexMetalSetOutput");
   if (!setOutput) {
