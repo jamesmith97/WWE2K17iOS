@@ -33,12 +33,13 @@ env:
   XENIOS_COMMIT: e577f93146620b513ef3471fdd766c68c4817236
 
 jobs:
-  build:
-    runs-on: macos-26
-    timeout-minutes: 350
-    defaults:
-      run:
-        shell: bash
+  # Translates the game on Linux and hands the C++ to the Macs through the private repository. The
+  # translation is kept there and reused until its inputs change.
+  translate:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    outputs:
+      code: ${{ steps.translate.outputs.code }}
     steps:
       - uses: actions/checkout@v4
 
@@ -46,6 +47,52 @@ jobs:
         run: |
           c++ -std=c++20 tests/touch_layout_test.cpp -o "$RUNNER_TEMP/touch_layout_test"
           "$RUNNER_TEMP/touch_layout_test"
+
+      - name: Translate the game
+        id: translate
+        env:
+          GH_TOKEN: ${{ secrets.RELEASE_TOKEN }}
+          CODE: translated-${{ env.REXGLUE_VERSION }}-${{ hashFiles('wwe2k17_manifest.toml', 'templates/**') }}.tar.xz
+        run: |
+          if [ -z "$GH_TOKEN" ]; then
+            echo "::notice::No RELEASE_TOKEN secret, so no app is built."
+            exit 0
+          fi
+          if ! assets=$(gh release view game-input -R "$RELEASE_REPO" --json assets --jq '.assets[].name'); then
+            echo "::notice::The private repository has no game-input release, or the token cannot read it, so no app is built."
+            exit 0
+          fi
+          if ! grep -qxF "$CODE" <<<"$assets"; then
+            game="$RUNNER_TEMP/game"
+            mkdir -p "$game"
+            gh release download game-input -R "$RELEASE_REPO" -p default.xex -p default.zip -D "$game"
+            [ -f "$game/default.xex" ] || unzip -q -j "$game/default.zip" default.xex -d "$game"
+            curl -fsSL -o "$RUNNER_TEMP/sdk.zip" "https://github.com/rexglue/rexglue-sdk/releases/download/v$REXGLUE_VERSION/rexglue-sdk-$REXGLUE_VERSION-linux-amd64.zip"
+            unzip -q "$RUNNER_TEMP/sdk.zip" -d "$RUNNER_TEMP/sdk"
+            python3 stage.py "$game/default.xex"
+            chmod +x "$RUNNER_TEMP/sdk/linux-amd64/bin/rexglue"
+            (cd local && "$RUNNER_TEMP/sdk/linux-amd64/bin/rexglue" codegen wwe2k17_manifest.toml) > "$RUNNER_TEMP/codegen.log" 2>&1 \
+              || { echo "::error::Translating the game failed"; exit 1; }
+            tar -C local -c generated | xz -T0 -3 > "$RUNNER_TEMP/$CODE"
+            gh release upload game-input "$RUNNER_TEMP/$CODE" -R "$RELEASE_REPO" --clobber
+          fi
+          echo "code=$CODE" >> "$GITHUB_OUTPUT"
+
+  # GitHub is short of Apple silicon Macs and drops a job that waits 15 minutes for one. The Intel
+  # Macs build the same app, only slower. Both are asked, and the first to finish sends the IPA.
+  build:
+    needs: translate
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [macos-26, macos-26-intel]
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 350
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
 
       - name: Set up tools
         run: |
@@ -56,7 +103,6 @@ jobs:
           unzip -q sdk.zip -d local/sdk-unpacked
           mv local/sdk-unpacked/mac-arm64 local/rexglue-sdk
           rm sdk.zip
-          chmod +x local/rexglue-sdk/bin/rexglue
           echo "XCODE_BUILD=$(xcodebuild -version | awk '/Build version/ {print $3}')" >> "$GITHUB_ENV"
           echo "REXGLUE_SDK=$PWD/local/rexglue-sdk" >> "$GITHUB_ENV"
 
@@ -131,7 +177,7 @@ jobs:
         uses: actions/cache/restore@v4
         with:
           path: xenios
-          key: xenios-${{ env.XENIOS_COMMIT }}-${{ env.XCODE_BUILD }}
+          key: xenios-${{ runner.arch }}-${{ env.XENIOS_COMMIT }}-${{ env.XCODE_BUILD }}
 
       - name: Build XeniOS
         if: steps.driver.outputs.cache-hit != 'true' && steps.xenios.outputs.cache-hit != 'true'
@@ -185,29 +231,19 @@ jobs:
           key: ${{ steps.driver.outputs.cache-primary-key }}
 
       # From here on the workspace holds the game's code. Save nothing and print no source.
-      - name: Fetch the game's executable
-        id: game
+      - name: Build the app
+        id: app
+        if: needs.translate.outputs.code
         env:
           GH_TOKEN: ${{ secrets.RELEASE_TOKEN }}
+          CODE: ${{ needs.translate.outputs.code }}
         run: |
-          if [ -z "$GH_TOKEN" ]; then
-            echo "::notice::No RELEASE_TOKEN secret, so no app was built."
+          if gh release view "build-$GITHUB_RUN_NUMBER" -R "$RELEASE_REPO" > /dev/null 2>&1; then
+            echo "::notice::The other Mac already sent this build."
             exit 0
           fi
-          mkdir -p "$RUNNER_TEMP/game"
-          if ! gh release download game-input -R "$RELEASE_REPO" -p default.xex -p default.zip -D "$RUNNER_TEMP/game"; then
-            echo "::notice::No default.xex or default.zip in the game-input release of the private repository, or the token cannot read it, so no app was built."
-            exit 0
-          fi
-          if [ ! -f "$RUNNER_TEMP/game/default.xex" ]; then
-            unzip -q -j "$RUNNER_TEMP/game/default.zip" default.xex -d "$RUNNER_TEMP/game"
-          fi
-          echo "ready=true" >> "$GITHUB_OUTPUT"
-
-      - name: Translate and build the app
-        if: steps.game.outputs.ready == 'true'
-        run: |
-          python3 stage.py "$RUNNER_TEMP/game/default.xex"
+          gh release download game-input -R "$RELEASE_REPO" -p "$CODE" -D "$RUNNER_TEMP"
+          tar -C local -xJf "$RUNNER_TEMP/$CODE"
           log="$RUNNER_TEMP/build.log"
           quietly() {
             if ! "$@" > "$log" 2>&1; then
@@ -216,7 +252,6 @@ jobs:
               return 1
             fi
           }
-          (cd local && quietly "$REXGLUE_SDK/bin/rexglue" codegen wwe2k17_manifest.toml)
           quietly cmake -S ios-app -B local/build-ios -G Ninja \
             -DCMAKE_SYSTEM_NAME=iOS -DCMAKE_OSX_SYSROOT=iphoneos \
             -DCMAKE_OSX_ARCHITECTURES=arm64 -DCMAKE_OSX_DEPLOYMENT_TARGET=18.0 \
@@ -224,10 +259,11 @@ jobs:
             -DREXGLUE_SDK="$REXGLUE_SDK" -DREXGLUE_IOS_SOURCE="$PWD/local/rexglue-source" \
             -DWWE2K17_METAL_DRIVER="$PWD/local/xenios-gpu/ios/librexgpu-xenos-metal.dylib"
           quietly cmake --build local/build-ios
+          echo "built=true" >> "$GITHUB_OUTPUT"
 
       # Signed ad hoc, so that sideloading tools see the entitlements to ask for when they sign it.
       - name: Package the IPA and send it to the private repository
-        if: steps.game.outputs.ready == 'true'
+        if: steps.app.outputs.built == 'true'
         env:
           GH_TOKEN: ${{ secrets.RELEASE_TOKEN }}
         run: |
@@ -237,5 +273,8 @@ jobs:
           codesign --force --sign - "$app"/Frameworks/*.dylib
           codesign --force --sign - --entitlements ios-app/App.entitlements "$app"
           (cd local/ipa && zip -qry "../WWE2K17-$GITHUB_RUN_NUMBER.ipa" Payload)
+          if gh release view "build-$GITHUB_RUN_NUMBER" -R "$RELEASE_REPO" > /dev/null 2>&1; then
+            exit 0
+          fi
           gh release create "build-$GITHUB_RUN_NUMBER" "local/WWE2K17-$GITHUB_RUN_NUMBER.ipa" \
             -R "$RELEASE_REPO" --title "Build $GITHUB_RUN_NUMBER" --notes "From commit $GITHUB_SHA."
