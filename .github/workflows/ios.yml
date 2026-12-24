@@ -43,8 +43,10 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - name: Check the default touch layout
+      - name: Check the touch layout and the disc reader
         run: |
+          c++ -std=c++20 tests/disc_check_test.cpp -o "$RUNNER_TEMP/disc_check_test"
+          "$RUNNER_TEMP/disc_check_test"
           c++ -std=c++20 tests/touch_layout_test.cpp -o "$RUNNER_TEMP/touch_layout_test"
           "$RUNNER_TEMP/touch_layout_test"
 
@@ -154,7 +156,7 @@ jobs:
       - name: Check the app's own code
         run: |
           status=0
-          for file in game_overlay performance_hud game_settings shader_store_sharing; do
+          for file in launcher game_overlay performance_hud game_settings shader_store_sharing; do
             xcrun --sdk iphoneos clang++ -target arm64-apple-ios18.0 -std=c++23 -fsyntax-only -Wall \
               -fexperimental-library -fno-char8_t -fobjc-arc -DREX_PHYSICAL_OFFSET_IN_CODE=1 \
               -Ilocal/rexglue-source/include -Ilocal/rexglue-sdk/include -I. \
