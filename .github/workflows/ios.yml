@@ -1,0 +1,238 @@
+# Builds the iOS app on GitHub's Macs, for people without one.
+#
+# This repository is public and the finished app holds the game's translated code, so nothing made
+# from the game may stay here: no artifacts, no caches and no compiler output in the log. The
+# game's default.xex comes from a private repository and the finished IPA goes back to it.
+#
+#   RELEASE_TOKEN  secret: fine-grained token with "Contents: Read and write" on that repository only
+#   the private repository holds default.xex as an asset of a release tagged "game-input"
+#
+# Without the secret or the file, the run still builds the runtime and driver and checks the app's
+# own code.
+name: iOS app
+
+on:
+  workflow_dispatch:
+  push:
+    branches: ["main", "claude/**"]
+    paths-ignore: ["**.md", "mac-app/**", "tests/**"]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ios-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  RELEASE_REPO: ${{ github.repository_owner }}/wwe2k17-ios-build
+  REXGLUE_VERSION: 0.13.1
+  MOLTENVK_VERSION: 1.4.2
+  # The last public XeniOS commit before this project's driver was published. The commit the
+  # README names is not in the public repository.
+  XENIOS_COMMIT: e577f93146620b513ef3471fdd766c68c4817236
+
+jobs:
+  build:
+    runs-on: macos-26
+    timeout-minutes: 350
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Check the default touch layout
+        run: |
+          c++ -std=c++20 tests/touch_layout_test.cpp -o "$RUNNER_TEMP/touch_layout_test"
+          "$RUNNER_TEMP/touch_layout_test"
+
+      - name: Set up tools
+        run: |
+          xcodebuild -version
+          command -v ninja || brew install --quiet ninja
+          mkdir -p local
+          curl -fsSL -o sdk.zip "https://github.com/rexglue/rexglue-sdk/releases/download/v$REXGLUE_VERSION/rexglue-sdk-$REXGLUE_VERSION-mac-arm64.zip"
+          unzip -q sdk.zip -d local/sdk-unpacked
+          mv local/sdk-unpacked/mac-arm64 local/rexglue-sdk
+          rm sdk.zip
+          chmod +x local/rexglue-sdk/bin/rexglue
+          echo "XCODE_BUILD=$(xcodebuild -version | awk '/Build version/ {print $3}')" >> "$GITHUB_ENV"
+          echo "REXGLUE_SDK=$PWD/local/rexglue-sdk" >> "$GITHUB_ENV"
+
+      # Open source only: the patched runtime, its headers and the libraries.
+      - name: Restore the runtime
+        id: runtime
+        uses: actions/cache/restore@v4
+        with:
+          path: |
+            local/rexglue-source/include
+            local/rexglue-source/thirdparty/sdl3/include
+            local/rexglue-source/out/ios-arm64
+          key: runtime-${{ env.REXGLUE_VERSION }}-${{ env.MOLTENVK_VERSION }}-${{ env.XCODE_BUILD }}-${{ hashFiles('runtime-patches/*.patch') }}
+
+      - name: Build the runtime
+        if: steps.runtime.outputs.cache-hit != 'true'
+        run: |
+          rm -rf local/rexglue-source
+          git clone --quiet --depth 1 --branch "v$REXGLUE_VERSION" --recurse-submodules --shallow-submodules \
+            https://github.com/rexglue/rexglue-sdk.git local/rexglue-source
+          for patch in runtime-patches/*.patch; do
+            git -C local/rexglue-source apply "$PWD/$patch"
+          done
+          curl -fsSL "https://github.com/KhronosGroup/MoltenVK/releases/download/v$MOLTENVK_VERSION/MoltenVK-ios.tar" | tar x -C local
+          sdk=$(xcrun --sdk iphoneos --show-sdk-path)
+          build=local/rexglue-source/out/build/ios-arm64
+          cmake -S local/rexglue-source -B "$build" -G Ninja \
+            -DCMAKE_SYSTEM_NAME=iOS -DCMAKE_OSX_SYSROOT=iphoneos \
+            -DCMAKE_OSX_ARCHITECTURES=arm64 -DCMAKE_OSX_DEPLOYMENT_TARGET=18.0 \
+            -DCMAKE_TRY_COMPILE_TARGET_TYPE=STATIC_LIBRARY -DCMAKE_MACOSX_BUNDLE=OFF \
+            -DCMAKE_BUILD_TYPE=Release -DREXGLUE_BUILD_TESTS=OFF -DREXGLUE_ENABLE_TRACY=OFF \
+            -DIconv_IS_BUILT_IN=OFF -DIconv_LIBRARY="$sdk/usr/lib/libiconv.tbd" \
+            -DREXGLUE_IOS_MOLTENVK_LIBRARY="$PWD/local/MoltenVK/MoltenVK/static/MoltenVK.xcframework/ios-arm64/libMoltenVK.a"
+          cmake --build "$build" --target \
+            rexapp rexxam rexxbdm rexfilesystem rexapu rexhid rexui rexgpu-xenos-vulkan \
+            rexapu-sdl3 rexhid-sdl3 rexui-sdl3
+          ls -l local/rexglue-source/out/ios-arm64
+
+      - name: Save the runtime
+        if: steps.runtime.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: |
+            local/rexglue-source/include
+            local/rexglue-source/thirdparty/sdl3/include
+            local/rexglue-source/out/ios-arm64
+          key: ${{ steps.runtime.outputs.cache-primary-key }}
+
+      - name: Check the app's own code
+        run: |
+          status=0
+          for file in game_overlay performance_hud game_settings shader_store_sharing; do
+            xcrun --sdk iphoneos clang++ -target arm64-apple-ios18.0 -std=c++23 -fsyntax-only -Wall \
+              -fexperimental-library -fno-char8_t -fobjc-arc -DREX_PHYSICAL_OFFSET_IN_CODE=1 \
+              -Ilocal/rexglue-source/include -Ilocal/rexglue-sdk/include -I. \
+              -Ilocal/rexglue-source/thirdparty/sdl3/include "ios-app/$file.mm" || status=1
+          done
+          exit $status
+
+      - name: Restore the Metal driver
+        id: driver
+        uses: actions/cache/restore@v4
+        with:
+          path: local/xenios-gpu/ios
+          key: driver-${{ env.XENIOS_COMMIT }}-${{ env.XCODE_BUILD }}-${{ hashFiles('metal-driver/**', 'runtime-patches/*.patch') }}
+
+      # What building the driver needs from XeniOS, kept apart so a change to the driver's own
+      # sources does not build XeniOS again.
+      - name: Restore XeniOS
+        if: steps.driver.outputs.cache-hit != 'true'
+        id: xenios
+        uses: actions/cache/restore@v4
+        with:
+          path: xenios
+          key: xenios-${{ env.XENIOS_COMMIT }}-${{ env.XCODE_BUILD }}
+
+      - name: Build XeniOS
+        if: steps.driver.outputs.cache-hit != 'true' && steps.xenios.outputs.cache-hit != 'true'
+        run: |
+          xcrun metal --version || sudo xcodebuild -downloadComponent MetalToolchain
+          git init --quiet xenios
+          cd xenios
+          git fetch --quiet --depth 1 https://github.com/xenios-jp/XeniOS "$XENIOS_COMMIT"
+          git checkout --quiet FETCH_HEAD
+          ./xenia-build.py slang
+          git submodule update --quiet --init --depth 1 -j 4 \
+            $(sed -n 's/^.*path = //p' .gitmodules | grep -Ev '^third_party/(DirectXShaderCompiler|mesa)$')
+          git submodule update --quiet --init --recursive --depth 1 -j 4 third_party/wxWidgets
+          ./xenia-build.py fetchdata
+          cmake -S . -B build-host -G Ninja -DCMAKE_BUILD_TYPE=Release
+          cmake --build build-host --target xenia-shader-cc
+          tool=$(find "$PWD/build-host" -type f -name xenia-shader-cc -perm -u+x -print -quit)
+          cp "$tool" xenia-shader-cc
+          rm -rf build-host
+          cmake -S . -B build-ios -G Ninja -DCMAKE_BUILD_TYPE=Release \
+            -DCMAKE_SYSTEM_NAME=iOS -DCMAKE_OSX_SYSROOT=iphoneos \
+            -DCMAKE_OSX_ARCHITECTURES=arm64 -DCMAKE_OSX_DEPLOYMENT_TARGET=26.0 \
+            -DXENIA_BUILD_IOS_TRACE_APP=OFF -DXENIA_ENABLE_LTO=OFF \
+            -DXENIA_IOS_COMPATIBILITY_DATA_DIR="$PWD/build/data_repos/game-compatibility" \
+            -DXENIA_IOS_HOST_SHADER_COMPILER="$PWD/xenia-shader-cc"
+          cmake --build build-ios --target \
+            xenia-gpu xenia-gpu-metal xenia-ui-metal xenia-ui xenia-base spirv2air airbc mtlb \
+            glslang-spirv fmt snappy xxhash zlib-ng
+          ls -l build-ios/obj/iOS
+          rm -rf .git .slang
+          du -sh .
+
+      - name: Save XeniOS
+        if: steps.driver.outputs.cache-hit != 'true' && steps.xenios.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: xenios
+          key: ${{ steps.xenios.outputs.cache-primary-key }}
+
+      - name: Build the Metal driver
+        if: steps.driver.outputs.cache-hit != 'true'
+        run: |
+          XENIOS_SOURCE="$PWD/xenios" XENIOS_BUILD="$PWD/xenios/build-ios" metal-driver/build-ios.sh
+          ls -l local/xenios-gpu/ios
+
+      - name: Save the Metal driver
+        if: steps.driver.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: local/xenios-gpu/ios
+          key: ${{ steps.driver.outputs.cache-primary-key }}
+
+      # From here on the workspace holds the game's code. Save nothing and print no source.
+      - name: Fetch the game's executable
+        id: game
+        env:
+          GH_TOKEN: ${{ secrets.RELEASE_TOKEN }}
+        run: |
+          if [ -z "$GH_TOKEN" ]; then
+            echo "::notice::No RELEASE_TOKEN secret, so no app was built."
+            exit 0
+          fi
+          mkdir -p "$RUNNER_TEMP/game"
+          if ! gh release download game-input -R "$RELEASE_REPO" -p default.xex -D "$RUNNER_TEMP/game"; then
+            echo "::notice::No default.xex in the game-input release of the private repository, so no app was built."
+            exit 0
+          fi
+          echo "ready=true" >> "$GITHUB_OUTPUT"
+
+      - name: Translate and build the app
+        if: steps.game.outputs.ready == 'true'
+        run: |
+          python3 stage.py "$RUNNER_TEMP/game/default.xex"
+          log="$RUNNER_TEMP/build.log"
+          quietly() {
+            if ! "$@" > "$log" 2>&1; then
+              # Messages only, without the source lines a compiler prints under them.
+              grep -E '(error|FAILED|Error)[: ]' "$log" | grep -v '^ *[0-9]* |' | cut -c1-300 | head -40
+              return 1
+            fi
+          }
+          (cd local && quietly "$REXGLUE_SDK/bin/rexglue" codegen wwe2k17_manifest.toml)
+          quietly cmake -S ios-app -B local/build-ios -G Ninja \
+            -DCMAKE_SYSTEM_NAME=iOS -DCMAKE_OSX_SYSROOT=iphoneos \
+            -DCMAKE_OSX_ARCHITECTURES=arm64 -DCMAKE_OSX_DEPLOYMENT_TARGET=18.0 \
+            -DCMAKE_BUILD_TYPE=Release -DREXGLUE_RECOMP_OPTIMIZATION=O1 \
+            -DREXGLUE_SDK="$REXGLUE_SDK" -DREXGLUE_IOS_SOURCE="$PWD/local/rexglue-source" \
+            -DWWE2K17_METAL_DRIVER="$PWD/local/xenios-gpu/ios/librexgpu-xenos-metal.dylib"
+          quietly cmake --build local/build-ios
+
+      # Signed ad hoc, so that sideloading tools see the entitlements to ask for when they sign it.
+      - name: Package the IPA and send it to the private repository
+        if: steps.game.outputs.ready == 'true'
+        env:
+          GH_TOKEN: ${{ secrets.RELEASE_TOKEN }}
+        run: |
+          mkdir -p local/ipa/Payload
+          cp -R local/build-ios/wwe2k17.app local/ipa/Payload/
+          app=local/ipa/Payload/wwe2k17.app
+          codesign --force --sign - "$app"/Frameworks/*.dylib
+          codesign --force --sign - --entitlements ios-app/App.entitlements "$app"
+          (cd local/ipa && zip -qry "../WWE2K17-$GITHUB_RUN_NUMBER.ipa" Payload)
+          gh release create "build-$GITHUB_RUN_NUMBER" "local/WWE2K17-$GITHUB_RUN_NUMBER.ipa" \
+            -R "$RELEASE_REPO" --title "Build $GITHUB_RUN_NUMBER" --notes "From commit $GITHUB_SHA."

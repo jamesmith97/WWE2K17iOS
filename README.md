@@ -102,7 +102,7 @@ python3 stage.py '/path/to/WWE 2K17.iso'
 cd local && "$rexglue_sdk/bin/rexglue" codegen wwe2k17_manifest.toml && cd ..
 ```
 
-`stage.py` verifies the disc revision and the executable's hash, then stages it. Code generation writes 594 C++ files in about 11 seconds.
+`stage.py` verifies the disc revision and the executable's hash, then stages it. It also takes a `default.xex` already extracted from the disc. Code generation writes 594 C++ files in about 11 seconds.
 
 ### 2. Build the iOS runtime
 
@@ -156,6 +156,16 @@ cmake --build local/build-ios --parallel 8
 ```
 
 **Shader store.** Any `*.xsh` and `*.xpso` files in `local/shader-store` are copied into the app, and the app adds them to its shader cache at launch, see [Shader compilation](#shader-compilation). The folder is optional. Its files hold the game's own shader code, so they stay private like the rest of `local/`.
+
+### Building without a Mac
+
+[.github/workflows/ios.yml](.github/workflows/ios.yml) builds the app on GitHub's Macs, which are free for a public repository. The app holds the game's translated code, so the game's files and the finished IPA stay in a separate private repository, `wwe2k17-ios-build` under the same owner:
+
+1. In the private repository, create a release tagged `game-input` and attach the `default.xex` from your own disc.
+2. Create a [fine-grained token](https://github.com/settings/personal-access-tokens/new) limited to the private repository, with **Contents: Read and write**, and save it in this repository as an Actions secret named `RELEASE_TOKEN`.
+3. Run the **iOS app** workflow. Each run adds a release with the IPA to the private repository.
+
+The IPA is signed ad hoc and has to be signed again by the tool that installs it.
 
 ### Windowed macOS build for testing
 
