@@ -5,7 +5,7 @@
 # game's default.xex comes from a private repository and the finished IPA goes back to it.
 #
 #   RELEASE_TOKEN  secret: fine-grained token with "Contents: Read and write" on that repository only
-#   the private repository holds default.xex as an asset of a release tagged "game-input"
+#   the private repository holds default.xex, or default.zip around it, as an asset of a release tagged "game-input"
 #
 # Without the secret or the file, the run still builds the runtime and driver and checks the app's
 # own code.
@@ -195,9 +195,12 @@ jobs:
             exit 0
           fi
           mkdir -p "$RUNNER_TEMP/game"
-          if ! gh release download game-input -R "$RELEASE_REPO" -p default.xex -D "$RUNNER_TEMP/game"; then
-            echo "::notice::No default.xex in the game-input release of the private repository, so no app was built."
+          if ! gh release download game-input -R "$RELEASE_REPO" -p default.xex -p default.zip -D "$RUNNER_TEMP/game"; then
+            echo "::notice::No default.xex or default.zip in the game-input release of the private repository, or the token cannot read it, so no app was built."
             exit 0
+          fi
+          if [ ! -f "$RUNNER_TEMP/game/default.xex" ]; then
+            unzip -q -j "$RUNNER_TEMP/game/default.zip" default.xex -d "$RUNNER_TEMP/game"
           fi
           echo "ready=true" >> "$GITHUB_OUTPUT"
 

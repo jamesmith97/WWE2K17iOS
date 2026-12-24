@@ -161,7 +161,7 @@ cmake --build local/build-ios --parallel 8
 
 [.github/workflows/ios.yml](.github/workflows/ios.yml) builds the app on GitHub's Macs, which are free for a public repository. The app holds the game's translated code, so the game's files and the finished IPA stay in a separate private repository, `wwe2k17-ios-build` under the same owner:
 
-1. In the private repository, create a release tagged `game-input` and attach the `default.xex` from your own disc.
+1. In the private repository, create a release tagged `game-input` and attach the `default.xex` from your own disc, as it is or zipped as `default.zip`.
 2. Create a [fine-grained token](https://github.com/settings/personal-access-tokens/new) limited to the private repository, with **Contents: Read and write**, and save it in this repository as an Actions secret named `RELEASE_TOKEN`.
 3. Run the **iOS app** workflow. Each run adds a release with the IPA to the private repository.
 
