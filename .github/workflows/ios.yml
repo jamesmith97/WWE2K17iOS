@@ -28,9 +28,9 @@ env:
   RELEASE_REPO: ${{ github.repository_owner }}/wwe2k17-ios-build
   REXGLUE_VERSION: 0.13.1
   MOLTENVK_VERSION: 1.4.2
-  # The last public XeniOS commit before this project's driver was published. The commit the
-  # README names is not in the public repository.
-  XENIOS_COMMIT: e577f93146620b513ef3471fdd766c68c4817236
+  # The commit the README names is not in the public repository. This one is the last before a
+  # series that does not compile and that needs more of the emulator than metal-driver/shim has.
+  XENIOS_COMMIT: f91acfe15c02d60edf906262865c9914bb9dd49e
 
 jobs:
   # Translates the game on Linux and hands the C++ to the Macs through the private repository. The
