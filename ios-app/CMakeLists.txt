@@ -10,7 +10,10 @@ set(WWE2K17_BUNDLE_IDENTIFIER "org.wwe2k17recomp.ios"
     CACHE STRING "Bundle identifier for the local WWE 2K17 build")
 
 set(WWE2K17_APP_ICON_ASSETS "${CMAKE_CURRENT_SOURCE_DIR}/../local/AppIcon.xcassets"
-    CACHE PATH "Optional local asset catalog containing AppIcon")
+    CACHE PATH "Optional local asset catalog containing AppIcon, used instead of the app's own")
+if (NOT IS_DIRECTORY "${WWE2K17_APP_ICON_ASSETS}/AppIcon.appiconset")
+  set(WWE2K17_APP_ICON_ASSETS "${CMAKE_CURRENT_SOURCE_DIR}/art/AppIcon.xcassets")
+endif ()
 if (IS_DIRECTORY "${WWE2K17_APP_ICON_ASSETS}/AppIcon.appiconset")
   set(wwe2k17_icon_info [=[
     <key>CFBundleIcons</key>
@@ -41,7 +44,7 @@ if (NOT EXISTS "${REXGLUE_IOS_SOURCE}/thirdparty/sdl3/include/SDL3/SDL_main.h")
 endif ()
 
 add_executable(wwe2k17 MACOSX_BUNDLE main.mm game_overlay.mm performance_hud.mm game_settings.mm guest_hooks.mm
-  shader_store_sharing.mm ../game_fixes.cpp)
+  launcher.mm shader_store_sharing.mm ../game_fixes.cpp)
 set_target_properties(wwe2k17 PROPERTIES
   CXX_STANDARD 23 CXX_STANDARD_REQUIRED ON CXX_EXTENSIONS OFF
   MACOSX_BUNDLE_INFO_PLIST "${CMAKE_CURRENT_SOURCE_DIR}/Info.plist.in"
@@ -57,7 +60,7 @@ target_compile_definitions(wwe2k17 PRIVATE REX_PHYSICAL_OFFSET_IN_CODE=1)
 target_compile_options(wwe2k17 PRIVATE -fexperimental-library -fno-char8_t -fobjc-arc)
 target_link_libraries(wwe2k17 PRIVATE wwe2k17_ios_cpu
   "-framework Foundation" "-framework UIKit" "-framework CoreGraphics"
-  "-framework UniformTypeIdentifiers")
+  "-framework QuartzCore" "-framework UniformTypeIdentifiers")
 
 set(linked_libraries rexbase rexppc rexapp rexkernel rexxam rexxbdm SDL3.0 rexgpu-xenos-vulkan)
 set(runtime_modules rexfilesystem rexhid rexapu rexui rexgpu rexapu-sdl3
@@ -100,6 +103,12 @@ add_custom_command(TARGET wwe2k17 POST_BUILD
   COMMAND ${CMAKE_COMMAND} -E make_directory "$<TARGET_BUNDLE_DIR:wwe2k17>/Frameworks"
   COMMAND ${CMAKE_COMMAND} -E copy_if_different ${bundled_libraries}
           "$<TARGET_BUNDLE_DIR:wwe2k17>/Frameworks"
+  VERBATIM)
+
+set(launcher_picture "${CMAKE_CURRENT_SOURCE_DIR}/art/launcher-arena.jpg")
+set_property(TARGET wwe2k17 APPEND PROPERTY LINK_DEPENDS "${launcher_picture}")
+add_custom_command(TARGET wwe2k17 POST_BUILD
+  COMMAND ${CMAKE_COMMAND} -E copy_if_different "${launcher_picture}" "$<TARGET_BUNDLE_DIR:wwe2k17>"
   VERBATIM)
 
 # The shader store recorded while playing (local/shader-store, made with

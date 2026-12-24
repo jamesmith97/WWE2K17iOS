@@ -38,7 +38,6 @@ Function MetalFunction(const char* name) {
 NSString* const kFillDisplayPreference = @"FillDisplay";
 // Positions saved for the earlier generic layout, under "TouchLayout", do not fit this one.
 NSString* const kTouchLayoutPreference = @"TouchLayoutWrestling";
-NSString* const kHideStatsPreference = @"HidePerformanceHUD";
 
 CGRect ToCGRect(const touch::Rect& rect) {
   return CGRectMake(rect.x, rect.y, rect.width, rect.height);
@@ -363,7 +362,7 @@ CGPoint KeepControlInside(CGPoint center, CGSize size, CGRect area) {
   SDL_UpdateJoysticks();
   _controls.hidden = YES;
   __weak GameOverlay* weakOverlay = self;
-  _settingsPanel = CreateGameSettingsPanel(!_stats.hidden, ^(BOOL visible) {
+  _settingsPanel = CreateGameSettingsPanel(NO, !_stats.hidden, ^(BOOL visible) {
     GameOverlay* overlay = weakOverlay;
     if (overlay) {
       overlay->_stats.hidden = !visible;

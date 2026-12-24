@@ -187,12 +187,14 @@ local/build-mac/wwe2k17 --app.root="$PWD/local/mac-run" \
 ## Install and run
 
 1. Sign `local/build-ios/wwe2k17.app` with your development identity, or sideload it. The bundle ID is `org.wwe2k17recomp.ios`. The bundle contains compiled game code, so keep it with your private build outputs.
-2. Copy the verified disc image to `Documents/WWE 2K17.iso` inside the app's container.
-3. Launch **WWE 2K17** from the home screen. The first launch builds the stored shaders behind a **กำลังเตรียมเชเดอร์** (Preparing shaders) screen.
+2. Launch **WWE 2K17** from the home screen. The launcher opens first: tap **เลือกไฟล์เกม** (Choose game file) and pick the disc image in Files. The app reads it where it is, so there is no second copy, and remembers it. An `.iso` in the app's own `Documents` folder is found by itself.
+3. The launcher checks that the disc is the supported revision. Then **เข้าสังเวียน** (Enter the ring) starts the game. The first launch builds the stored shaders behind a **กำลังเตรียมเชเดอร์** (Preparing shaders) screen.
+
+The launcher also opens **ตั้งค่า** (Settings), where every choice takes effect in the same launch, and **ส่งบันทึกปัญหา** (Send problem log) shares the log of the last run. Passing `--title.game_root=…` on the command line skips the launcher.
 
 On the first launch the game asks to create save data (choose **Yes**) and shows its online user agreement: open **View EULA** and **View Privacy Statement** once each, then **Agree**. Xbox Live features are not available.
 
-**Icon.** To use your own icon, place an asset catalog with an `AppIcon.appiconset` at `local/AppIcon.xcassets` before configuring, or pass `-DWWE2K17_APP_ICON_ASSETS=/path/to/AppIcon.xcassets`.
+**Icon.** The app's icon and the launcher picture are drawn by [tools/launcher_art.html](tools/launcher_art.html). To use another icon, place an asset catalog with an `AppIcon.appiconset` at `local/AppIcon.xcassets` before configuring, or pass `-DWWE2K17_APP_ICON_ASSETS=/path/to/AppIcon.xcassets`.
 
 **Memory.** The [entitlements file](ios-app/App.entitlements) requests the [Increased Memory Limit](https://developer.apple.com/documentation/bundleresources/entitlements/com.apple.developer.kernel.increased-memory-limit) entitlement. The test builds were signed with a wildcard development profile that does not grant it, and the game ran without it.
 

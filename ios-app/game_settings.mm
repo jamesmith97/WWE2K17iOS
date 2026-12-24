@@ -23,6 +23,8 @@ struct GraphicsOption {
   const char* pairedSetting;
   std::span<const Choice> choices;
   bool restart;
+  // The value in effect when nothing is saved, for options the launcher offers.
+  const char* initial = nullptr;
 };
 
 constexpr Choice kResolution[] = {{"1×", "1"}, {"2×", "2"}};
@@ -35,17 +37,18 @@ constexpr Choice kCommandBatching[] = {{"ปิด", "true"}, {"เปิด", "
 constexpr Choice kDisplayDensity[] = {{"ลดลง", "false"}, {"เต็ม", "true"}};
 constexpr Choice kGammaTarget[] = {{"sRGB", "false"}, {"16 บิต", "true"}};
 constexpr GraphicsOption kGraphicsOptions[] = {
-    {"จำกัดเฟรมเรต", "gpu.frame_limit", nullptr, kFrameRate, false},
+    {"จำกัดเฟรมเรต", "gpu.frame_limit", nullptr, kFrameRate, false, "0"},
     {"อ่านข้อมูลกลับจาก GPU", "gpu.xenos.readback_resolve", nullptr, kReadback, false},
     {"โหมดเข้ากันได้ของเท็กซ์เจอร์", "gpu.xenos.allow_invalid_fetch_constants", nullptr,
      kTextureCompatibility, false},
-    {"ความคมชัดพื้นผิว (Anisotropic)", "gpu.anisotropic_override", nullptr, kTextureFiltering, false},
+    {"ความคมชัดพื้นผิว (Anisotropic)", "gpu.anisotropic_override", nullptr, kTextureFiltering, false,
+     "3"},
     {"รวมชุดคำสั่ง GPU", "gpu.vulkan.submit_on_primary_buffer_end", nullptr, kCommandBatching, false},
-    {"ความละเอียดจอ (มีผลเมื่อเปิดใหม่)", "ui.sdl.high_pixel_density", nullptr, kDisplayDensity, true},
-    {"รูปแบบแกมมา (มีผลเมื่อเปิดใหม่)", "gpu.xenos.gamma_render_target_as_unorm16", nullptr, kGammaTarget, true},
-    {"ความละเอียดภาพเกม (มีผลเมื่อเปิดใหม่)", "gpu.resolution_scale_x", "gpu.resolution_scale_y",
-     kResolution, true},
-    {"ลบรอยหยัก (มีผลเมื่อเปิดใหม่)", "gpu.xenos.swap_post_effect", nullptr, kAntialiasing, true},
+    {"ความละเอียดจอ", "ui.sdl.high_pixel_density", nullptr, kDisplayDensity, true, "false"},
+    {"รูปแบบแกมมา", "gpu.xenos.gamma_render_target_as_unorm16", nullptr, kGammaTarget, true},
+    {"ความละเอียดภาพเกม", "gpu.resolution_scale_x", "gpu.resolution_scale_y",
+     kResolution, true, "1"},
+    {"ลบรอยหยัก", "gpu.xenos.swap_post_effect", nullptr, kAntialiasing, true, "none"},
 };
 
 NSString* SettingKey(const GraphicsOption& option) {
@@ -92,7 +95,8 @@ void AddSettingRow(UIStackView* rows, NSString* title, UIControl* control) {
   control.accessibilityLabel = title;
 }
 
-UISegmentedControl* GraphicsControl(const GraphicsOption& option, std::string_view selected) {
+UISegmentedControl* GraphicsControl(const GraphicsOption& option, std::string_view selected,
+                                    BOOL beforeLaunch) {
   NSMutableArray<NSString*>* labels = [NSMutableArray array];
   NSInteger selection = UISegmentedControlNoSegment;
   for (const Choice& choice : option.choices) {
@@ -111,7 +115,7 @@ UISegmentedControl* GraphicsControl(const GraphicsOption& option, std::string_vi
     }
     const Choice& choice = option.choices[index];
     auto& registry = rex::GetSettingsRegistry();
-    if (option.restart || registry.SetText(option.setting, choice.value)) {
+    if (beforeLaunch || option.restart || registry.SetText(option.setting, choice.value)) {
       [NSUserDefaults.standardUserDefaults setObject:[NSString stringWithUTF8String:choice.value]
                                              forKey:SettingKey(option)];
       return;
@@ -127,7 +131,8 @@ UISegmentedControl* GraphicsControl(const GraphicsOption& option, std::string_vi
 }
 }  // namespace
 
-UIView* CreateGameSettingsPanel(BOOL showHUD, void (^setHUDVisible)(BOOL), void (^close)(void)) {
+UIView* CreateGameSettingsPanel(BOOL beforeLaunch, BOOL showHUD,
+                                void (^setHUDVisible)(BOOL), void (^close)(void)) {
   UIView* backdrop = [UIView new];
   backdrop.backgroundColor = [UIColor colorWithWhite:0 alpha:0.55];
   backdrop.overrideUserInterfaceStyle = UIUserInterfaceStyleDark;
@@ -193,18 +198,32 @@ UIView* CreateGameSettingsPanel(BOOL showHUD, void (^setHUDVisible)(BOOL), void 
 
   auto& registry = rex::GetSettingsRegistry();
   for (const GraphicsOption& option : kGraphicsOptions) {
-    const auto setting = registry.Find(option.setting);
-    if (!setting) {
-      continue;
+    const Choice* saved = beforeLaunch || option.restart ? SavedChoice(option) : nullptr;
+    std::string selected;
+    if (beforeLaunch) {
+      if (!option.initial) {
+        continue;
+      }
+      selected = saved ? saved->value : option.initial;
+    } else {
+      const auto setting = registry.Find(option.setting);
+      if (!setting) {
+        continue;
+      }
+      selected = saved ? saved->value : (*setting)->GetText();
     }
-    const Choice* saved = option.restart ? SavedChoice(option) : nullptr;
-    const std::string selected = saved ? saved->value : (*setting)->GetText();
-    AddSettingRow(rows, [NSString stringWithUTF8String:option.title], GraphicsControl(option, selected));
+    NSString* title = [NSString stringWithUTF8String:option.title];
+    if (option.restart && !beforeLaunch) {
+      title = [title stringByAppendingString:@" (มีผลเมื่อเปิดใหม่)"];
+    }
+    AddSettingRow(rows, title, GraphicsControl(option, selected, beforeLaunch));
   }
 
   AddSettingRow(rows, @"สร้างเชเดอร์เบื้องหลัง",
                 background_shaders::Control(wwe2k17::kBackgroundByDefault));
-  [rows addArrangedSubview:background_shaders::Help()];
+  if (!beforeLaunch) {
+    [rows addArrangedSubview:background_shaders::Help()];
+  }
 
   UISwitch* hud = [UISwitch new];
   hud.on = showHUD;
@@ -212,6 +231,11 @@ UIView* CreateGameSettingsPanel(BOOL showHUD, void (^setHUDVisible)(BOOL), void 
     setHUDVisible(((UISwitch*)action.sender).isOn);
   }] forControlEvents:UIControlEventValueChanged];
   AddSettingRow(rows, @"แสดงแถบประสิทธิภาพ", hud);
+
+  if (beforeLaunch) {
+    [rows addArrangedSubview:CreateShaderStoreRow()];
+    return backdrop;
+  }
 
   static constexpr double speeds[] = {0.5, 1.0, 2.0};
   UISegmentedControl* speed = [[UISegmentedControl alloc] initWithItems:@[@"½×", @"1×", @"2×"]];

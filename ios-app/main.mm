@@ -1,11 +1,13 @@
 #import "background_shaders.h"
 #import <Foundation/Foundation.h>
 
+#include <algorithm>
 #include <chrono>
 #include <cstdint>
 #include <cstdlib>
 #include <format>
 #include <string>
+#include <string_view>
 #include <vector>
 
 #include <rex/app/title_app.h>
@@ -18,6 +20,7 @@
 #include "shader_store_seed.h"
 #include "game_overlay.h"
 #include "game_settings.h"
+#include "launcher.h"
 
 #include <SDL3/SDL_hints.h>
 #include <SDL3/SDL_main.h>
@@ -62,6 +65,13 @@ void AppendGraphicsDriver(std::vector<std::string>& settings) {
   }
 }
 
+// Whether the command line already says which disc to run, so there is nothing to ask.
+bool NamesDisc(int argc, char** argv) {
+  return std::any_of(argv + std::min(argc, 1), argv + argc, [](const char* argument) {
+    return std::string_view(argument).starts_with("--title.game_root=");
+  });
+}
+
 }  // namespace
 
 int main(int argc, char** argv) {
@@ -75,9 +85,15 @@ int main(int argc, char** argv) {
     }
 
     const std::string root(path);
+    std::string disc = root + "/WWE 2K17.iso";
+    // Before anything reads the preferences, which the player can change in the launcher.
+    Launcher* launcher = NamesDisc(argc, argv) ? nil : [Launcher launcher];
+    if (launcher) {
+      disc = [launcher waitForPlay].fileSystemRepresentation;
+    }
     std::vector<std::string> settings{
         "--app.root=" + root,
-        "--title.game_root=" + root + "/WWE 2K17.iso",
+        "--title.game_root=" + disc,
         "--ui.sdl.high_pixel_density=false",
         "--apu.driver=remoteio",
         "--hid.shared_pads=true",
@@ -100,6 +116,7 @@ int main(int argc, char** argv) {
     }
     SDL_SetHint(SDL_HINT_ORIENTATIONS, "LandscapeLeft LandscapeRight");
     Wwe2k17App game;
+    bool launched = false;
     if (game.Init(rex::CLIArgList::Parse(settings))) {
       GameOverlay* overlay = nil;
       if (const auto window = game.GetUI().GetNativeWindow();
@@ -110,6 +127,8 @@ int main(int argc, char** argv) {
         [uiWindow addSubview:overlay];
       }
       if (game.LaunchTitle()) {
+        launched = true;
+        [launcher dismiss];
         auto audioReport = std::chrono::steady_clock::now();
         uint64_t audioUnderruns = 0;
         while (game.RunFrame()) {
@@ -133,6 +152,11 @@ int main(int argc, char** argv) {
       }
       [overlay disconnect];
     }
-    return game.Shutdown();
+    const int status = game.Shutdown();
+    if (!launched && launcher) {
+      [launcher waitAfterFailure];
+      std::exit(1);
+    }
+    return status;
   }
 }
