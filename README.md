@@ -132,7 +132,7 @@ The app expects the finished `.dylib` files in `local/rexglue-source/out/ios-arm
 
 ### 3. Build the Metal driver
 
-The driver compiles the XeniOS graphics sources unmodified against the stand-in headers in [metal-driver/shim](metal-driver/shim) and links XeniOS's own static libraries. Build XeniOS for iOS first, following its instructions, with Ninja in Release mode. This project was built against XeniOS commit `0761cac`. That commit is not in the public repository; the GitHub build uses `f91acfe15`.
+The driver compiles the XeniOS graphics sources, unmodified except for one place in the presenter ([presenter-fxaa.patch](metal-driver/presenter-fxaa.patch)), against the stand-in headers in [metal-driver/shim](metal-driver/shim) and links XeniOS's own static libraries. Build XeniOS for iOS first, following its instructions, with Ninja in Release mode. This project was built against XeniOS commit `0761cac`. That commit is not in the public repository; the GitHub build uses `f91acfe15`.
 
 ```sh
 XENIOS_SOURCE='/path/to/XeniOS' \
@@ -219,7 +219,9 @@ Tap **แก้ไข** (Edit) to drag individual controls, then **เสร็�
 
 [tests/touch_layout_test.cpp](tests/touch_layout_test.cpp) checks the default layout on a range of screen sizes and runs on any machine with a C++20 compiler; its first lines give the command.
 
-**Picture quality.** The game draws at 720p. **ความละเอียดภาพ** in Settings shows that as it is, or enlarges it to 1080p or to the screen's own resolution with MetalFX spatial upscaling. It changes at once.
+**Picture quality.** The game draws at 720p. **ความละเอียดภาพ** in Settings shows that as it is, or enlarges it to 1080p or to the screen's own resolution with MetalFX spatial upscaling. **ลบรอยหยัก (FXAA)** smooths edges in the 720p picture before that. Both change at once.
+
+**Device settings.** On its first launch the app picks the picture settings for the iPhone model ([device_profile.h](ios-app/device_profile.h)): 720p without extras on A13 and A14 (iPhone 11 and 12), 1080p on A15 to A18, the screen's resolution on A19 and later, with FXAA from A17 Pro up. Phones with 4 GB of memory also keep fewer textures loaded. **ใช้ค่าแนะนำ** in the launcher's settings brings these back. The choices are estimates: only the iPhone Duo's speed has been measured.
 
 **Fit and Fill.** The switch keeps the original aspect ratio (**พอดี**) or stretches the image to the full display (**เต็มจอ**), which is where it starts.
 
@@ -316,7 +318,7 @@ The patches are shared with the other ports they were written for. 0007 to 0016 
 | [templates/](templates) | Code generation template |
 | [ios-cpu/](ios-cpu) | Build of the recompiled executable |
 | [ios-app/](ios-app) | App shell: entry point, touch overlay, settings, audio driver, shader store seeding and sharing |
-| [tests/](tests) | Check of the default touch layout |
+| [tests/](tests) | Checks of the touch layout, disc check and device settings |
 | [mac-app/](mac-app) | Windowed macOS host for testing, with the scripted gamepad |
 | [metal-driver/](metal-driver) | Direct Metal graphics driver built on the XeniOS renderer |
 | [runtime-patches/](runtime-patches) | Patches for the ReXGlue 0.13.1 runtime |
@@ -325,6 +327,6 @@ The patches are shared with the other ports they were written for. 0007 to 0016 
 
 ## License
 
-The ReXGlue-derived patches and code generation template retain the [upstream license notice](third-party/ReXGlue-LICENSE). The Metal driver's stand-in headers mirror interfaces from XeniOS and Xenia, whose [license notice](third-party/XeniOS-LICENSE) is included.
+The ReXGlue-derived patches and code generation template retain the [upstream license notice](third-party/ReXGlue-LICENSE). The Metal driver's stand-in headers mirror interfaces from XeniOS and Xenia, whose [license notice](third-party/XeniOS-LICENSE) is included. The anti-aliasing is NVIDIA's FXAA 3.11 under [its own license](third-party/FXAA-LICENSE).
 
 WWE 2K17 and the WWE names and likenesses are the property of their respective owners. This project is not affiliated with or endorsed by them, ships none of their code or assets, and requires a disc you own.

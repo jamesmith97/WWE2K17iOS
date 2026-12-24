@@ -5,11 +5,13 @@
 #include <string>
 #include <vector>
 
+// On this phone's first launch: fills in the picture settings that suit its model.
+void TuneForDevice();
 // Before the app initializes: adds the saved choices to the runtime's arguments, and to the Metal
 // driver's own options.
 void AppendGraphicsPreferences(std::vector<std::string>& arguments);
-// Sets the Metal driver's output size and upscaling to the saved choice. UI thread, once the driver
-// runs.
+// Sets the Metal driver's output size, upscaling and FXAA to the saved choices. UI thread, once the
+// driver runs.
 void ApplyPictureQuality();
 // The HUD is shown unless this preference is set.
 inline NSString* const kHideStatsPreference = @"HidePerformanceHUD";

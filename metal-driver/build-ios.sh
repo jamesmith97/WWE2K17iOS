@@ -23,6 +23,14 @@ for f in surface_ios metal_presenter_surface_ios; do
 done
 eval /usr/bin/c++ -x objective-c++ -fblocks -I$D/shim $FLAGS -std=gnu++23 -I$RS/include -I$SDK/include -Wno-error -c $D/metal_driver.mm -o $OBJ/metal_driver.o
 eval /usr/bin/c++ -x objective-c++ -fblocks $FLAGS -std=gnu++23 -I$D -I$SDK/include -Wno-error -c $D/imgui_overlay.mm -o $OBJ/imgui_overlay.o
+# FXAA: the shader, and XeniOS's presenter with the one place that uses it. The object replaces the
+# presenter in libxenia-ui-metal.a.
+xcrun -sdk iphoneos metal -mios-version-min=26.0 -I$XS/third_party/fxaa $D/fxaa.metal -o $OBJ/fxaa_metallib
+(cd $OBJ && xxd -i fxaa_metallib fxaa_metallib.h)
+patch -s -o $OBJ/metal_presenter.mm $XS/src/xenia/ui/metal/metal_presenter.mm $D/presenter-fxaa.patch
+PRESENTER_FLAGS=$(python3 $D/flags.py $XB xenia-ui-metal metal_presenter.mm)
+eval /usr/bin/c++ $PRESENTER_FLAGS -I$D -c $OBJ/metal_presenter.mm -o $OBJ/metal_presenter.o
+eval /usr/bin/c++ -x objective-c++ -fblocks -I$D/shim $FLAGS -I$OBJ -Wno-error -c $D/fxaa.mm -o $OBJ/fxaa.o
 SYSROOT=$(xcrun --sdk iphoneos --show-sdk-path)
 /usr/bin/c++ -dynamiclib -arch arm64 -isysroot $SYSROOT -miphoneos-version-min=26.0 -install_name @rpath/librexgpu-xenos-metal.dylib \
   -o $G/ios/librexgpu-xenos-metal.dylib $OBJ/*.o \

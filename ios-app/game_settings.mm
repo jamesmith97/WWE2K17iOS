@@ -1,6 +1,7 @@
 #import "background_shaders.h"
 #import "game_settings.h"
 #import "metal_functions.h"
+#include "device_profile.h"
 #import "shader_store_sharing.h"
 
 #include "../renderer_options.h"
@@ -8,7 +9,10 @@
 #include <algorithm>
 #include <cstdlib>
 #include <span>
+#include <string>
 #include <string_view>
+
+#include <sys/utsname.h>
 
 #include <rex/chrono.h>
 #include <rex/settings_registry.h>
@@ -98,6 +102,19 @@ UISegmentedControl* PictureQualityControl() {
   return control;
 }
 
+NSString* const kFxaaPreference = @"FXAA";
+
+UISwitch* FxaaControl() {
+  UISwitch* control = [UISwitch new];
+  control.on = [NSUserDefaults.standardUserDefaults boolForKey:kFxaaPreference];
+  [control addAction:[UIAction actionWithHandler:^(UIAction* action) {
+    [NSUserDefaults.standardUserDefaults setBool:((UISwitch*)action.sender).isOn
+                                          forKey:kFxaaPreference];
+    ApplyPictureQuality();
+  }] forControlEvents:UIControlEventValueChanged];
+  return control;
+}
+
 UILabel* PictureQualityHelp() {
   UILabel* label = [UILabel new];
   label.text = @"เกมวาดภาพที่ 720p เสมอ สองแบบหลังขยายให้คมด้วย MetalFX ซึ่งเป็นตัวขยายภาพของ Apple แบบเดียวกับ FSR ยิ่งละเอียดเครื่องยิ่งร้อน";
@@ -107,6 +124,67 @@ UILabel* PictureQualityHelp() {
   return label;
 }
 }  // namespace
+
+namespace {
+// The model whose recommended settings were last filled in.
+NSString* const kTunedModelPreference = @"TunedForModel";
+
+std::string ModelIdentifier() {
+  utsname system{};
+  return uname(&system) == 0 ? system.machine : "";
+}
+
+void UseRecommendedSettings(bool keepSaved) {
+  const device::Profile profile = device::ProfileFor(ModelIdentifier());
+  NSUserDefaults* preferences = NSUserDefaults.standardUserDefaults;
+  const auto save = [&](NSString* key, id value) {
+    if (!keepSaved || ![preferences objectForKey:key]) {
+      [preferences setObject:value forKey:key];
+    }
+  };
+  save(kPictureQualityPreference, @(profile.pictureQuality));
+  save(kFxaaPreference, @(profile.fxaa));
+  save(SettingKey(kGraphicsOptions[kTextureFilteringOption]), @(profile.anisotropic));
+}
+
+UIView* RecommendedSettingsRow(void (^close)(void)) {
+  const std::string_view known = device::Name(ModelIdentifier());
+  NSString* name = known.empty() ? @"เครื่องนี้" : [NSString stringWithUTF8String:known.data()];
+  UILabel* label = [UILabel new];
+  label.text = [NSString stringWithFormat:@"ครั้งแรกที่เปิด แอปตั้งค่าภาพให้เหมาะกับ %@ แล้ว", name];
+  label.font = [UIFont preferredFontForTextStyle:UIFontTextStyleFootnote];
+  label.textColor = UIColor.secondaryLabelColor;
+  label.numberOfLines = 0;
+  UIButton* reset = [UIButton buttonWithType:UIButtonTypeSystem];
+  [reset setTitle:@"ใช้ค่าแนะนำ" forState:UIControlStateNormal];
+  [reset setContentCompressionResistancePriority:UILayoutPriorityRequired
+                                         forAxis:UILayoutConstraintAxisHorizontal];
+  // The panel shows the new choices when it opens again.
+  [reset addAction:[UIAction actionWithHandler:^(UIAction*) {
+    UseRecommendedSettings(false);
+    close();
+  }] forControlEvents:UIControlEventTouchUpInside];
+  UIStackView* row = [[UIStackView alloc] initWithArrangedSubviews:@[label, reset]];
+  row.spacing = 12;
+  row.alignment = UIStackViewAlignmentCenter;
+  return row;
+}
+}  // namespace
+
+void TuneForDevice() {
+  if (!UsesMetalDriver()) {
+    return;
+  }
+  NSUserDefaults* preferences = NSUserDefaults.standardUserDefaults;
+  NSString* model = [NSString stringWithUTF8String:ModelIdentifier().c_str()];
+  NSString* tuned = [preferences stringForKey:kTunedModelPreference];
+  if ([tuned isEqualToString:model]) {
+    return;
+  }
+  // Settings that came from another phone, in a backup, do not fit this one.
+  UseRecommendedSettings(tuned == nil);
+  [preferences setObject:model forKey:kTunedModelPreference];
+}
 
 void ApplyPictureQuality() {
   const auto setOutput = MetalFunction<bool (*)(uint32_t, bool)>("RexMetalSetOutput");
@@ -123,18 +201,27 @@ void ApplyPictureQuality() {
     height = std::clamp<uint32_t>(uint32_t(std::min(screen.width, screen.height)), 720, 1440);
   }
   setOutput(height, quality != 0);
+  if (const auto setFxaa = MetalFunction<void (*)(bool)>("RexMetalSetFxaa")) {
+    setFxaa([NSUserDefaults.standardUserDefaults boolForKey:kFxaaPreference]);
+  }
 }
 
 void AppendGraphicsPreferences(std::vector<std::string>& arguments) {
   if (UsesMetalDriver()) {
+    std::string options;
     // The driver has its own copy of this option, under its own name.
     if (const Choice* choice = SavedChoice(kGraphicsOptions[kTextureFilteringOption])) {
-      std::string options = std::string("--anisotropic_override=") + choice->value;
-      if (const char* given = std::getenv("REX_METAL_OPTIONS"); given && *given) {
-        options += std::string(" ") + given;
-      }
-      setenv("REX_METAL_OPTIONS", options.c_str(), 1);
+      options += std::string("--anisotropic_override=") + choice->value + " ";
     }
+    if (device::IsShortOfMemory(NSProcessInfo.processInfo.physicalMemory)) {
+      // Megabytes of textures and seconds unused, in place of 384, 768 and 30.
+      options += "--texture_cache_memory_limit_soft=256 --texture_cache_memory_limit_hard=640 "
+                 "--texture_cache_memory_limit_soft_lifetime=10 ";
+    }
+    if (const char* given = std::getenv("REX_METAL_OPTIONS")) {
+      options += given;
+    }
+    setenv("REX_METAL_OPTIONS", options.c_str(), 1);
   }
   for (const GraphicsOption& option : kGraphicsOptions) {
     if (const Choice* choice = SavedChoice(option)) {
@@ -266,8 +353,12 @@ UIView* CreateGameSettingsPanel(BOOL beforeLaunch, BOOL showHUD,
 
   const bool metal = UsesMetalDriver();
   if (metal) {
+    if (beforeLaunch) {
+      [rows addArrangedSubview:RecommendedSettingsRow(close)];
+    }
     AddSettingRow(rows, @"ความละเอียดภาพ", PictureQualityControl());
     [rows addArrangedSubview:PictureQualityHelp()];
+    AddSettingRow(rows, @"ลบรอยหยัก (FXAA)", FxaaControl());
   }
   auto& registry = rex::GetSettingsRegistry();
   for (const GraphicsOption& option : kGraphicsOptions) {

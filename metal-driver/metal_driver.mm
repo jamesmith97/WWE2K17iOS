@@ -54,6 +54,7 @@
 #include "xenia/ui/presenter.h"
 #include "xenia/ui/ui_drawer.h"
 
+#include "fxaa.h"
 #include "imgui_overlay.h"
 #if TARGET_OS_IPHONE
 #include "xenia/ui/ios/game/surface_ios.h"
@@ -746,6 +747,11 @@ extern "C" __attribute__((visibility("default"))) bool RexMetalSetOutput(uint32_
   }
   driver->SetOutput(height, upscale);
   return true;
+}
+
+// Smooths the picture's edges with FXAA. Any thread.
+extern "C" __attribute__((visibility("default"))) void RexMetalSetFxaa(bool enabled) {
+  SetFxaa(enabled);
 }
 
 REX_DECLARE_MODULE(hosted::metal::MetalXenosProvider)

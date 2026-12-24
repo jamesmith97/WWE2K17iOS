@@ -82,6 +82,7 @@ int main(int argc, char** argv) {
 
     const std::string root(path);
     std::string disc = root + "/WWE 2K17.iso";
+    TuneForDevice();
     // Before anything reads the preferences, which the player can change in the launcher.
     Launcher* launcher = NamesDisc(argc, argv) ? nil : [Launcher launcher];
     if (launcher) {

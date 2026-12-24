@@ -19,6 +19,14 @@ eval /usr/bin/c++ -I$D/shim $FLAGS -c $D/shim/host_shim.cc -o $OBJ/host_shim.o
 /usr/bin/cc -arch arm64 -O2 -I$XS/third_party -I$XS/third_party/stb -c $D/shim/stb_image_write.c -o $OBJ/stb_image_write.o
 eval /usr/bin/c++ -x objective-c++ -I$D/shim $FLAGS -std=gnu++23 -I$RS/include -I$SDK/include -Wno-error -c $D/metal_driver.mm -o $OBJ/metal_driver.o
 eval /usr/bin/c++ -x objective-c++ $FLAGS -std=gnu++23 -I$D -I$SDK/include -Wno-error -c $D/imgui_overlay.mm -o $OBJ/imgui_overlay.o
+# FXAA: the shader, and XeniOS's presenter with the one place that uses it. The object replaces the
+# presenter in libxenia-ui-metal.a.
+xcrun -sdk macosx metal -mmacosx-version-min=15.0 -I$XS/third_party/fxaa $D/fxaa.metal -o $OBJ/fxaa_metallib
+(cd $OBJ && xxd -i fxaa_metallib fxaa_metallib.h)
+patch -s -o $OBJ/metal_presenter.mm $XS/src/xenia/ui/metal/metal_presenter.mm $D/presenter-fxaa.patch
+PRESENTER_FLAGS=$(python3 $D/flags.py $XB xenia-ui-metal metal_presenter.mm)
+eval /usr/bin/c++ $PRESENTER_FLAGS -I$D -c $OBJ/metal_presenter.mm -o $OBJ/metal_presenter.o
+eval /usr/bin/c++ -x objective-c++ -fblocks -I$D/shim $FLAGS -I$OBJ -Wno-error -c $D/fxaa.mm -o $OBJ/fxaa.o
 /usr/bin/c++ -dynamiclib -arch arm64 -mmacosx-version-min=15.0 -install_name @rpath/librexgpu-xenos-metal.dylib \
   -o $G/librexgpu-xenos-metal.dylib $OBJ/*.o \
   $LIB/libxenia-ui-metal.a $LIB/libxenia-ui.a $LIB/libxenia-base.a $LIB/libspirv2air.a $LIB/libairbc.a $LIB/libmtlb.a \

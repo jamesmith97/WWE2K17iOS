@@ -43,12 +43,14 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - name: Check the touch layout and the disc reader
+      - name: Check the touch layout, the disc reader and the device settings
         run: |
           c++ -std=c++20 tests/disc_check_test.cpp -o "$RUNNER_TEMP/disc_check_test"
           "$RUNNER_TEMP/disc_check_test"
           c++ -std=c++20 tests/touch_layout_test.cpp -o "$RUNNER_TEMP/touch_layout_test"
           "$RUNNER_TEMP/touch_layout_test"
+          c++ -std=c++20 tests/device_profile_test.cpp -o "$RUNNER_TEMP/device_profile_test"
+          "$RUNNER_TEMP/device_profile_test"
 
       - name: Translate the game
         id: translate
@@ -218,6 +220,7 @@ jobs:
       - name: Build the Metal driver
         if: steps.driver.outputs.cache-hit != 'true'
         run: |
+          xcrun metal --version || sudo xcodebuild -downloadComponent MetalToolchain
           XENIOS_SOURCE="$PWD/xenios" XENIOS_BUILD="$PWD/xenios/build-ios" metal-driver/build-ios.sh
           ls -l local/xenios-gpu/ios
 
