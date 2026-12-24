@@ -80,15 +80,11 @@ jobs:
           fi
           echo "code=$CODE" >> "$GITHUB_OUTPUT"
 
-  # GitHub is short of Apple silicon Macs and drops a job that waits 15 minutes for one. The Intel
-  # Macs build the same app, only slower. Both are asked, and the first to finish sends the IPA.
+  # On an Intel Mac: GitHub is short of Apple silicon ones and drops a job that waits 15 minutes for
+  # one. The app is the same.
   build:
     needs: translate
-    strategy:
-      fail-fast: false
-      matrix:
-        runner: [macos-26, macos-26-intel]
-    runs-on: ${{ matrix.runner }}
+    runs-on: macos-26-intel
     timeout-minutes: 350
     defaults:
       run:
@@ -240,10 +236,6 @@ jobs:
           GH_TOKEN: ${{ secrets.RELEASE_TOKEN }}
           CODE: ${{ needs.translate.outputs.code }}
         run: |
-          if gh release view "build-$GITHUB_RUN_NUMBER" -R "$RELEASE_REPO" > /dev/null 2>&1; then
-            echo "::notice::The other Mac already sent this build."
-            exit 0
-          fi
           gh release download game-input -R "$RELEASE_REPO" -p "$CODE" -D "$RUNNER_TEMP"
           tar -C local -xJf "$RUNNER_TEMP/$CODE"
           log="$RUNNER_TEMP/build.log"
@@ -275,8 +267,5 @@ jobs:
           codesign --force --sign - "$app"/Frameworks/*.dylib
           codesign --force --sign - --entitlements ios-app/App.entitlements "$app"
           (cd local/ipa && zip -qry "../WWE2K17-$GITHUB_RUN_NUMBER.ipa" Payload)
-          if gh release view "build-$GITHUB_RUN_NUMBER" -R "$RELEASE_REPO" > /dev/null 2>&1; then
-            exit 0
-          fi
           gh release create "build-$GITHUB_RUN_NUMBER" "local/WWE2K17-$GITHUB_RUN_NUMBER.ipa" \
             -R "$RELEASE_REPO" --title "Build $GITHUB_RUN_NUMBER" --notes "From commit $GITHUB_SHA."
