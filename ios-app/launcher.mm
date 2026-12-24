@@ -27,9 +27,15 @@ UIColor* Color(uint32_t rgb, CGFloat alpha = 1) {
                           blue:(rgb & 255) / 255.0 alpha:alpha];
 }
 
-UILabel* Label(CGFloat size, UIFontWeight weight, UIColor* color) {
+// Kanit, shipped with the app, or the system's font if it is missing.
+UIFont* Font(CGFloat size, BOOL bold) {
+  return [UIFont fontWithName:bold ? @"Kanit-SemiBold" : @"Kanit-Regular" size:size]
+      ?: [UIFont systemFontOfSize:size weight:bold ? UIFontWeightSemibold : UIFontWeightRegular];
+}
+
+UILabel* Label(CGFloat size, BOOL bold, UIColor* color) {
   UILabel* label = [UILabel new];
-  label.font = [UIFont systemFontOfSize:size weight:weight];
+  label.font = Font(size, bold);
   label.textColor = color;
   label.adjustsFontSizeToFitWidth = YES;
   label.minimumScaleFactor = 0.7;
@@ -164,45 +170,33 @@ NSURL* LatestLog() {
 
 }  // namespace
 
-// A button leaning to the right, filled with one colour or a vertical gradient.
-@interface SlantedButton : UIButton
-- (instancetype)initWithColors:(NSArray*)colors fontSize:(CGFloat)size;
+// A rounded button filled with a vertical gradient.
+@interface LauncherButton : UIButton
+- (instancetype)initWithColors:(NSArray*)colors border:(UIColor*)border font:(UIFont*)font;
 @end
 
-@implementation SlantedButton {
+@implementation LauncherButton {
   NSArray* _colors;
 }
 
-- (instancetype)initWithColors:(NSArray*)colors fontSize:(CGFloat)size {
+- (instancetype)initWithColors:(NSArray*)colors border:(UIColor*)border font:(UIFont*)font {
   if (self = [super initWithFrame:CGRectZero]) {
     _colors = colors;
-    self.titleLabel.font = [UIFont systemFontOfSize:size weight:UIFontWeightBold];
+    self.titleLabel.font = font;
     self.titleLabel.adjustsFontSizeToFitWidth = YES;
     [self setTitleColor:UIColor.whiteColor forState:UIControlStateNormal];
     [self setTitleColor:Color(0xFFFFFF, 0.6) forState:UIControlStateDisabled];
     CAGradientLayer* fill = (CAGradientLayer*)self.layer;
     fill.colors = colors;
-    fill.mask = [CAShapeLayer layer];
+    fill.cornerRadius = 5;
+    fill.borderWidth = 1;
+    fill.borderColor = border.CGColor;
   }
   return self;
 }
 
 + (Class)layerClass {
   return CAGradientLayer.class;
-}
-
-- (void)layoutSubviews {
-  [super layoutSubviews];
-  const CGFloat width = CGRectGetWidth(self.bounds);
-  const CGFloat height = CGRectGetHeight(self.bounds);
-  const CGFloat lean = height / 4;
-  UIBezierPath* path = [UIBezierPath bezierPath];
-  [path moveToPoint:CGPointMake(lean, 0)];
-  [path addLineToPoint:CGPointMake(width, 0)];
-  [path addLineToPoint:CGPointMake(width - lean, height)];
-  [path addLineToPoint:CGPointMake(0, height)];
-  [path closePath];
-  ((CAShapeLayer*)self.layer.mask).path = path.CGPath;
 }
 
 - (void)setHighlighted:(BOOL)highlighted {
@@ -213,7 +207,7 @@ NSURL* LatestLog() {
 - (void)setEnabled:(BOOL)enabled {
   [super setEnabled:enabled];
   ((CAGradientLayer*)self.layer).colors =
-      enabled ? _colors : @[(id)Color(0x5A3036).CGColor, (id)Color(0x3A1D22).CGColor];
+      enabled ? _colors : @[(id)Color(0x4A2026).CGColor, (id)Color(0x2C1216).CGColor];
 }
 
 @end
@@ -230,9 +224,9 @@ NSURL* LatestLog() {
   UILabel* _status;
   UILabel* _detail;
   UILabel* _shaders;
-  SlantedButton* _primary;
-  SlantedButton* _change;
-  SlantedButton* _settings;
+  LauncherButton* _primary;
+  LauncherButton* _change;
+  LauncherButton* _settings;
   UIButton* _log;
   UIView* _settingsPanel;
   DiscState _state;
@@ -249,57 +243,46 @@ NSURL* LatestLog() {
   _arena = [[UIImageView alloc] initWithImage:[UIImage imageNamed:@"launcher-arena.jpg"]];
   [self.view addSubview:_arena];
 
-  UILabel* title = Label(58, UIFontWeightBlack, UIColor.whiteColor);
-  UIFontDescriptor* italic = [title.font.fontDescriptor
-      fontDescriptorWithSymbolicTraits:title.font.fontDescriptor.symbolicTraits |
-                                       UIFontDescriptorTraitItalic];
-  if (italic) {
-    title.font = [UIFont fontWithDescriptor:italic size:58];
-  }
-  NSMutableAttributedString* name = [[NSMutableAttributedString alloc] initWithString:@"WWE 2K17"];
-  [name addAttribute:NSForegroundColorAttributeName value:Color(0xF0283F) range:NSMakeRange(4, 4)];
-  title.attributedText = name;
+  UIImageView* title = [[UIImageView alloc] initWithImage:[UIImage imageNamed:@"launcher-title.png"]];
+  title.contentMode = UIViewContentModeScaleAspectFit;
+  title.isAccessibilityElement = YES;
+  title.accessibilityLabel = @"WWE 2K17";
   title.accessibilityTraits |= UIAccessibilityTraitHeader;
 
   _statusIcon = [UIImageView new];
   _statusIcon.contentMode = UIViewContentModeScaleAspectFit;
-  _status = Label(16, UIFontWeightSemibold, UIColor.whiteColor);
-  _detail = Label(12, UIFontWeightRegular, Color(0xFFFFFF, 0.7));
+  _status = Label(16, YES, UIColor.whiteColor);
+  _detail = Label(12.5, NO, Color(0xC9C4C2));
   UIStackView* texts = [[UIStackView alloc] initWithArrangedSubviews:@[_status, _detail]];
   texts.axis = UILayoutConstraintAxisVertical;
-  texts.spacing = 2;
   UIStackView* card = [[UIStackView alloc] initWithArrangedSubviews:@[_statusIcon, texts]];
   card.spacing = 12;
   card.alignment = UIStackViewAlignmentCenter;
-  card.layoutMarginsRelativeArrangement = YES;
-  card.directionalLayoutMargins = NSDirectionalEdgeInsetsMake(0, 18, 0, 12);
-  card.backgroundColor = Color(0x2A1D1F, 0.85);
-  UIView* edge = [[UIView alloc] initWithFrame:CGRectMake(0, 0, 4, 58)];
-  edge.backgroundColor = Color(0xFFD778);
-  [card addSubview:edge];
 
-  _primary = [[SlantedButton alloc]
-      initWithColors:@[(id)Color(0xEF2A3F).CGColor, (id)Color(0xA90C22).CGColor]
-            fontSize:25];
+  _primary = [[LauncherButton alloc]
+      initWithColors:@[(id)Color(0xD3122A).CGColor, (id)Color(0x8F0719).CGColor]
+              border:Color(0xFF7A7A, 0.35)
+                font:Font(24, YES)];
   [_primary addTarget:self action:@selector(primaryTapped) forControlEvents:UIControlEventTouchUpInside];
-  NSArray* quiet = @[(id)Color(0x4A3A3D, 0.9).CGColor, (id)Color(0x33272A, 0.9).CGColor];
-  _change = [[SlantedButton alloc] initWithColors:quiet fontSize:15];
+  NSArray* quiet = @[(id)Color(0x1D1A22, 0.85).CGColor, (id)Color(0x131117, 0.85).CGColor];
+  UIColor* outline = Color(0xFFFFFF, 0.18);
+  _change = [[LauncherButton alloc] initWithColors:quiet border:outline font:Font(15, NO)];
   [_change setTitle:@"เปลี่ยนไฟล์เกม" forState:UIControlStateNormal];
   [_change addTarget:self action:@selector(pickDisc) forControlEvents:UIControlEventTouchUpInside];
-  _settings = [[SlantedButton alloc] initWithColors:quiet fontSize:15];
+  _settings = [[LauncherButton alloc] initWithColors:quiet border:outline font:Font(15, NO)];
   [_settings setTitle:@"ตั้งค่า" forState:UIControlStateNormal];
   [_settings addTarget:self action:@selector(openSettings) forControlEvents:UIControlEventTouchUpInside];
   UIStackView* secondary = [[UIStackView alloc] initWithArrangedSubviews:@[_change, _settings]];
-  secondary.spacing = 6;
+  secondary.spacing = 10;
   secondary.distribution = UIStackViewDistributionFillEqually;
 
-  _shaders = Label(12, UIFontWeightRegular, Color(0xFFFFFF, 0.66));
+  _shaders = Label(12, NO, Color(0xB5AFAD));
 
   UIStackView* column = [[UIStackView alloc]
       initWithArrangedSubviews:@[title, card, _primary, secondary, _shaders]];
   column.translatesAutoresizingMaskIntoConstraints = NO;
   column.axis = UILayoutConstraintAxisVertical;
-  column.spacing = 14;
+  column.spacing = 12;
   [self.view addSubview:column];
 
   // For sending a problem on without a computer.
@@ -307,6 +290,7 @@ NSURL* LatestLog() {
   _log.translatesAutoresizingMaskIntoConstraints = NO;
   _log.tintColor = UIColor.whiteColor;
   [_log setTitle:@"ส่งบันทึกปัญหา" forState:UIControlStateNormal];
+  _log.titleLabel.font = Font(14, NO);
   [_log setImage:[UIImage systemImageNamed:@"square.and.arrow.up"] forState:UIControlStateNormal];
   [_log addTarget:self action:@selector(shareLog) forControlEvents:UIControlEventTouchUpInside];
   _log.hidden = LatestLog() == nil;
@@ -317,10 +301,12 @@ NSURL* LatestLog() {
     [column.leadingAnchor constraintEqualToAnchor:safe.leadingAnchor constant:16],
     [column.centerYAnchor constraintEqualToAnchor:safe.centerYAnchor],
     [column.widthAnchor constraintEqualToConstant:330],
-    [_statusIcon.widthAnchor constraintEqualToConstant:28],
-    [_statusIcon.heightAnchor constraintEqualToConstant:28],
-    [card.heightAnchor constraintEqualToConstant:58],
-    [_primary.heightAnchor constraintEqualToConstant:64],
+    [_statusIcon.widthAnchor constraintEqualToConstant:26],
+    [_statusIcon.heightAnchor constraintEqualToConstant:26],
+    [title.heightAnchor constraintEqualToAnchor:title.widthAnchor
+                                     multiplier:title.image.size.height / std::max<CGFloat>(title.image.size.width, 1)],
+    [card.heightAnchor constraintEqualToConstant:48],
+    [_primary.heightAnchor constraintEqualToConstant:60],
     [secondary.heightAnchor constraintEqualToConstant:46],
     [_log.trailingAnchor constraintEqualToAnchor:safe.trailingAnchor constant:-16],
     [_log.bottomAnchor constraintEqualToAnchor:safe.bottomAnchor constant:-6],

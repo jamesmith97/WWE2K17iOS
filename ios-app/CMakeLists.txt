@@ -105,10 +105,14 @@ add_custom_command(TARGET wwe2k17 POST_BUILD
           "$<TARGET_BUNDLE_DIR:wwe2k17>/Frameworks"
   VERBATIM)
 
-set(launcher_picture "${CMAKE_CURRENT_SOURCE_DIR}/art/launcher-arena.jpg")
-set_property(TARGET wwe2k17 APPEND PROPERTY LINK_DEPENDS "${launcher_picture}")
+set(launcher_art
+  "${CMAKE_CURRENT_SOURCE_DIR}/art/launcher-arena.jpg"
+  "${CMAKE_CURRENT_SOURCE_DIR}/art/launcher-title.png"
+  "${CMAKE_CURRENT_SOURCE_DIR}/art/fonts/Kanit-Regular.ttf"
+  "${CMAKE_CURRENT_SOURCE_DIR}/art/fonts/Kanit-SemiBold.ttf")
+set_property(TARGET wwe2k17 APPEND PROPERTY LINK_DEPENDS "${launcher_art}")
 add_custom_command(TARGET wwe2k17 POST_BUILD
-  COMMAND ${CMAKE_COMMAND} -E copy_if_different "${launcher_picture}" "$<TARGET_BUNDLE_DIR:wwe2k17>"
+  COMMAND ${CMAKE_COMMAND} -E copy_if_different ${launcher_art} "$<TARGET_BUNDLE_DIR:wwe2k17>"
   VERBATIM)
 
 # The shader store recorded while playing (local/shader-store, made with
