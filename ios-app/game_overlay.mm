@@ -1,5 +1,6 @@
 #import "game_overlay.h"
 #import "game_settings.h"
+#import "metal_functions.h"
 #import "performance_hud.h"
 #include "touch_layout.h"
 
@@ -11,7 +12,6 @@
 #include <rex/gpu/graphics_system.h>
 #include <rex/settings_registry.h>
 
-#include <dlfcn.h>
 
 namespace {
 using Clock = std::chrono::steady_clock;
@@ -23,18 +23,6 @@ constexpr NSInteger kMoveStick = SDL_GAMEPAD_BUTTON_COUNT + 2;
 constexpr NSInteger kLookStick = SDL_GAMEPAD_BUTTON_COUNT + 3;
 constexpr auto kLetterboxSetting = "gpu.xenos.present_letterbox";
 
-// A function of the direct Metal driver, or null when the app runs on Vulkan. The driver is a
-// module the runtime loads, so its functions are found by name.
-template <typename Function>
-Function MetalFunction(const char* name) {
-  static void* const driver = [] {
-    NSString* path = [NSBundle.mainBundle.privateFrameworksPath
-        stringByAppendingPathComponent:@"librexgpu-xenos-metal.dylib"];
-    // Only a handle to the copy the runtime already loaded.
-    return dlopen(path.fileSystemRepresentation, RTLD_NOLOAD | RTLD_LAZY);
-  }();
-  return driver ? reinterpret_cast<Function>(dlsym(driver, name)) : nullptr;
-}
 NSString* const kFillDisplayPreference = @"FillDisplay";
 // Positions saved for the earlier generic layout, under "TouchLayout", do not fit this one.
 NSString* const kTouchLayoutPreference = @"TouchLayoutWrestling";
@@ -244,9 +232,10 @@ CGPoint KeepControlInside(CGPoint center, CGSize size, CGRect area) {
     NSUserDefaults* preferences = NSUserDefaults.standardUserDefaults;
     _savedPositions = [[preferences dictionaryForKey:kTouchLayoutPreference] mutableCopy]
         ?: [NSMutableDictionary new];
-    if ([preferences objectForKey:kFillDisplayPreference]) {
-      [self setFillDisplay:[preferences boolForKey:kFillDisplayPreference]];
-    }
+    // The whole screen unless the player chose the original shape.
+    [self setFillDisplay:![preferences objectForKey:kFillDisplayPreference] ||
+                         [preferences boolForKey:kFillDisplayPreference]];
+    ApplyPictureQuality();
     [self updateDisplayMode];
 
     _buttons = [NSMutableDictionary new];

@@ -16,11 +16,11 @@
 
 namespace {
 
-// Where the picked disc image is, as a bookmark: the file stays where it is, possibly outside the
-// app's own folder, and iOS opens it again from this.
-NSString* const kDiscBookmark = @"DiscImageBookmark";
+// The name an imported disc image gets in the app's own folder.
+NSString* const kDiscName = @"WWE 2K17.iso";
+NSString* const kNoteName = @"วางไฟล์ ISO ไว้ที่นี่.txt";
 
-enum class DiscState { kChecking, kMissing, kUnreadable, kNotDisc, kWrongDisc, kReady };
+enum class DiscState { kChecking, kImporting, kMissing, kUnreadable, kNotDisc, kWrongDisc, kReady };
 
 UIColor* Color(uint32_t rgb, CGFloat alpha = 1) {
   return [UIColor colorWithRed:(rgb >> 16 & 255) / 255.0 green:(rgb >> 8 & 255) / 255.0
@@ -65,7 +65,7 @@ std::string ExecutableHash(std::istream& image, const disc::Extent& executable) 
   return text;
 }
 
-DiscState CheckFile(NSURL* url) {
+DiscState CheckDisc(NSURL* url) {
   std::ifstream image(url.fileSystemRepresentation, std::ios::binary);
   if (!image) {
     return DiscState::kUnreadable;
@@ -81,36 +81,14 @@ DiscState CheckFile(NSURL* url) {
   return hash == disc::kSupportedExecutable ? DiscState::kReady : DiscState::kWrongDisc;
 }
 
-// Slow when the file is still in iCloud: coordinating the read waits for its download.
-DiscState CheckDisc(NSURL* url) {
-  __block DiscState state = DiscState::kUnreadable;
-  [[NSFileCoordinator new] coordinateReadingItemAtURL:url
-                                              options:NSFileCoordinatorReadingWithoutChanges
-                                                error:nil
-                                           byAccessor:^(NSURL* readable) { state = CheckFile(readable); }];
-  return state;
-}
-
 NSURL* Documents() {
   return [NSFileManager.defaultManager URLsForDirectory:NSDocumentDirectory
                                               inDomains:NSUserDomainMask].firstObject;
 }
 
-// The disc images to try, best first: the one picked before, then those in the app's own folder.
+// The disc images in the app's own folder.
 NSArray<NSURL*>* KnownDiscs() {
   NSMutableArray<NSURL*>* discs = [NSMutableArray array];
-  if (NSData* bookmark = [NSUserDefaults.standardUserDefaults dataForKey:kDiscBookmark]) {
-    NSURL* url = [NSURL URLByResolvingBookmarkData:bookmark
-                                           options:0
-                                     relativeToURL:nil
-                               bookmarkDataIsStale:nil
-                                             error:nil];
-    if (url) {
-      // Kept open for as long as the app runs, because the game reads from the file throughout.
-      [url startAccessingSecurityScopedResource];
-      [discs addObject:url];
-    }
-  }
   NSArray<NSURL*>* files = [NSFileManager.defaultManager
         contentsOfDirectoryAtURL:Documents()
       includingPropertiesForKeys:nil
@@ -122,6 +100,26 @@ NSArray<NSURL*>* KnownDiscs() {
     }
   }
   return discs;
+}
+
+// Files lists an app's folder only once there is something in it.
+void LeaveNote() {
+  NSURL* note = [Documents() URLByAppendingPathComponent:kNoteName];
+  [@"ย้ายไฟล์ ISO ของ WWE 2K17 มาไว้ในโฟลเดอร์นี้ แล้วเปิดแอปอีกครั้ง"
+      writeToURL:note atomically:YES encoding:NSUTF8StringEncoding error:nil];
+}
+
+// Moves the picker's copy into the app's own folder, in place of an earlier one. Nil if it failed.
+NSURL* KeepDisc(NSURL* copy) {
+  NSURL* kept = [Documents() URLByAppendingPathComponent:kDiscName];
+  NSFileManager* files = NSFileManager.defaultManager;
+  [files removeItemAtURL:kept error:nil];
+  if (![files moveItemAtURL:copy toURL:kept error:nil]) {
+    return nil;
+  }
+  // It is the player's own file, several GB large: no use in a backup of the phone.
+  [kept setResourceValue:@YES forKey:NSURLIsExcludedFromBackupKey error:nil];
+  return kept;
 }
 
 NSString* DiscSummary(NSURL* url) {
@@ -314,7 +312,28 @@ NSURL* LatestLog() {
   ]];
 
   [self showShaders];
-  [self checkDiscs:KnownDiscs() picked:NO];
+  [self lookForDisc];
+  // The player may have been in Files meanwhile, moving the disc image in.
+  [NSNotificationCenter.defaultCenter addObserver:self
+                                         selector:@selector(becameActive)
+                                             name:UIApplicationDidBecomeActiveNotification
+                                           object:nil];
+}
+
+- (void)becameActive {
+  if (_finished || _failed || _state == DiscState::kReady || _state == DiscState::kChecking ||
+      (_state == DiscState::kImporting && KnownDiscs().count == 0)) {
+    return;
+  }
+  [self lookForDisc];
+}
+
+- (void)lookForDisc {
+  NSArray<NSURL*>* discs = KnownDiscs();
+  if (discs.count == 0) {
+    LeaveNote();
+  }
+  [self checkDiscs:discs picked:NO];
 }
 
 // The ring stays at the picture's own place from the left, clear of the column of buttons.
@@ -369,16 +388,21 @@ NSURL* LatestLog() {
         break;
       }
     }
+    if (picked) {
+      // Only a disc that works takes the place of one that is there.
+      NSURL* kept = state == DiscState::kReady ? KeepDisc(chosen) : nil;
+      if (kept) {
+        chosen = kept;
+      } else {
+        [NSFileManager.defaultManager removeItemAtURL:chosen error:nil];
+        if (state == DiscState::kReady) {
+          state = DiscState::kUnreadable;
+        }
+      }
+    }
     dispatch_async(dispatch_get_main_queue(), ^{
       if (check != self->_check) {
         return;
-      }
-      if (picked && state == DiscState::kReady) {
-        NSData* bookmark = [chosen bookmarkDataWithOptions:NSURLBookmarkCreationMinimalBookmark
-                            includingResourceValuesForKeys:nil
-                                             relativeToURL:nil
-                                                     error:nil];
-        [NSUserDefaults.standardUserDefaults setObject:bookmark forKey:kDiscBookmark];
       }
       [self showState:state disc:chosen];
     });
@@ -396,13 +420,18 @@ NSURL* LatestLog() {
       _detail.text = url.lastPathComponent;
       symbol = @"hourglass.circle.fill";
       break;
+    case DiscState::kImporting:
+      _status.text = @"กำลังนำเข้าไฟล์เกม…";
+      _detail.text = @"ไฟล์ใหญ่อาจใช้เวลาหลายนาที อย่าเพิ่งปิดแอป";
+      symbol = @"hourglass.circle.fill";
+      break;
     case DiscState::kMissing:
       _status.text = @"ยังไม่มีไฟล์เกม";
-      _detail.text = @"เลือกไฟล์ ISO จากแอปไฟล์ ไม่ต้องคัดลอก";
+      _detail.text = @"เลือกไฟล์ ISO หรือย้ายไปที่ ใน iPhone ของฉัน > WWE 2K17";
       break;
     case DiscState::kUnreadable:
       _status.text = @"เปิดไฟล์เกมไม่ได้";
-      _detail.text = @"ไฟล์อาจถูกย้ายหรือยังโหลดไม่ครบ เลือกใหม่อีกครั้ง";
+      _detail.text = @"ไฟล์อาจยังโหลดไม่ครบ หรือพื้นที่ในเครื่องไม่พอ";
       break;
     case DiscState::kNotDisc:
       _status.text = @"ไฟล์นี้ไม่ใช่แผ่นเกม Xbox 360";
@@ -444,18 +473,27 @@ NSURL* LatestLog() {
 }
 
 - (void)pickDisc {
-  // Opened in place: a copy would take another 7 GB.
+  // As a copy, because an app signed by a sideloading tool is often refused files outside its own
+  // folder. On the phone's own storage, iOS makes the copy at once and it takes no more space.
   UIDocumentPickerViewController* picker =
-      [[UIDocumentPickerViewController alloc] initForOpeningContentTypes:@[UTTypeItem] asCopy:NO];
+      [[UIDocumentPickerViewController alloc] initForOpeningContentTypes:@[UTTypeItem] asCopy:YES];
   picker.delegate = self;
   [self presentViewController:picker animated:YES completion:nil];
+  // Seen once the picker closes, until the copy arrives.
+  ++_check;
+  [self showState:DiscState::kImporting disc:nil];
+}
+
+- (void)documentPickerWasCancelled:(UIDocumentPickerViewController*)picker {
+  [self lookForDisc];
 }
 
 - (void)documentPicker:(UIDocumentPickerViewController*)picker
     didPickDocumentsAtURLs:(NSArray<NSURL*>*)urls {
   if (NSURL* url = urls.firstObject) {
-    [url startAccessingSecurityScopedResource];
     [self checkDiscs:@[url] picked:YES];
+  } else {
+    [self lookForDisc];
   }
 }
 

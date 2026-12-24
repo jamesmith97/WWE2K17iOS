@@ -187,7 +187,7 @@ local/build-mac/wwe2k17 --app.root="$PWD/local/mac-run" \
 ## Install and run
 
 1. Sign `local/build-ios/wwe2k17.app` with your development identity, or sideload it. The bundle ID is `org.wwe2k17recomp.ios`. The bundle contains compiled game code, so keep it with your private build outputs.
-2. Launch **WWE 2K17** from the home screen. The launcher opens first: tap **เลือกไฟล์เกม** (Choose game file) and pick the disc image in Files. The app reads it where it is, so there is no second copy, and remembers it. An `.iso` in the app's own `Documents` folder is found by itself.
+2. Launch **WWE 2K17** from the home screen. The launcher opens first: tap **เลือกไฟล์เกม** (Choose game file) and pick the disc image in Files, or move the `.iso` to **On My iPhone > WWE 2K17** there. A picked file is copied to that folder; on the phone's own storage the copy takes no extra space.
 3. The launcher checks that the disc is the supported revision. Then **เข้าสังเวียน** (Enter the ring) starts the game. The first launch builds the stored shaders behind a **กำลังเตรียมเชเดอร์** (Preparing shaders) screen.
 
 The launcher also opens **ตั้งค่า** (Settings), where every choice takes effect in the same launch, and **ส่งบันทึกปัญหา** (Send problem log) shares the log of the last run. Passing `--title.game_root=…` on the command line skips the launcher.
@@ -219,7 +219,9 @@ Tap **แก้ไข** (Edit) to drag individual controls, then **เสร็�
 
 [tests/touch_layout_test.cpp](tests/touch_layout_test.cpp) checks the default layout on a range of screen sizes and runs on any machine with a C++20 compiler; its first lines give the command.
 
-**Fit and Fill.** The switch keeps the original aspect ratio (**พอดี**) or stretches the image to the full display (**เต็มจอ**).
+**Picture quality.** The game draws at 720p. **ความละเอียดภาพ** in Settings shows that as it is, or enlarges it to 1080p or to the screen's own resolution with MetalFX spatial upscaling. It changes at once.
+
+**Fit and Fill.** The switch keeps the original aspect ratio (**พอดี**) or stretches the image to the full display (**เต็มจอ**), which is where it starts.
 
 **Performance HUD.** The panel shows FPS and the average frame time, the app's memory footprint and the memory iOS still lets it use, battery level, the time of day and the iOS [thermal state](https://developer.apple.com/documentation/foundation/processinfo/thermalstate-swift.enum). GPU use is in the driver's log lines, see [Performance](#performance). The gear button opens the settings panel, where the HUD can be turned off. The FPS figure covers half a second, so a single long frame shows as a brief drop to a few FPS.
 

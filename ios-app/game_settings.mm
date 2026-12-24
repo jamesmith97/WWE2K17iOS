@@ -1,10 +1,12 @@
 #import "background_shaders.h"
 #import "game_settings.h"
+#import "metal_functions.h"
 #import "shader_store_sharing.h"
 
 #include "../renderer_options.h"
 
 #include <algorithm>
+#include <cstdlib>
 #include <span>
 #include <string_view>
 
@@ -25,6 +27,8 @@ struct GraphicsOption {
   bool restart;
   // The value in effect when nothing is saved, for options the launcher offers.
   const char* initial = nullptr;
+  // Whether the option does anything with the Metal driver, which reads few of these settings.
+  bool metal = false;
 };
 
 constexpr Choice kResolution[] = {{"1×", "1"}, {"2×", "2"}};
@@ -37,12 +41,12 @@ constexpr Choice kCommandBatching[] = {{"ปิด", "true"}, {"เปิด", "
 constexpr Choice kDisplayDensity[] = {{"ลดลง", "false"}, {"เต็ม", "true"}};
 constexpr Choice kGammaTarget[] = {{"sRGB", "false"}, {"16 บิต", "true"}};
 constexpr GraphicsOption kGraphicsOptions[] = {
-    {"จำกัดเฟรมเรต", "gpu.frame_limit", nullptr, kFrameRate, false, "0"},
+    {"จำกัดเฟรมเรต", "gpu.frame_limit", nullptr, kFrameRate, false, "0", true},
     {"อ่านข้อมูลกลับจาก GPU", "gpu.xenos.readback_resolve", nullptr, kReadback, false},
     {"โหมดเข้ากันได้ของเท็กซ์เจอร์", "gpu.xenos.allow_invalid_fetch_constants", nullptr,
      kTextureCompatibility, false},
-    {"ความคมชัดพื้นผิว (Anisotropic)", "gpu.anisotropic_override", nullptr, kTextureFiltering, false,
-     "3"},
+    {"ความคมชัดพื้นผิว (Anisotropic)", "gpu.anisotropic_override", nullptr, kTextureFiltering, true,
+     "3", true},
     {"รวมชุดคำสั่ง GPU", "gpu.vulkan.submit_on_primary_buffer_end", nullptr, kCommandBatching, false},
     {"ความละเอียดจอ", "ui.sdl.high_pixel_density", nullptr, kDisplayDensity, true, "false"},
     {"รูปแบบแกมมา", "gpu.xenos.gamma_render_target_as_unorm16", nullptr, kGammaTarget, true},
@@ -50,6 +54,10 @@ constexpr GraphicsOption kGraphicsOptions[] = {
      kResolution, true, "1"},
     {"ลบรอยหยัก", "gpu.xenos.swap_post_effect", nullptr, kAntialiasing, true, "none"},
 };
+
+constexpr size_t kTextureFilteringOption = 3;
+static_assert(std::string_view(kGraphicsOptions[kTextureFilteringOption].setting) ==
+              "gpu.anisotropic_override");
 
 NSString* SettingKey(const GraphicsOption& option) {
   return [@"ReXGlue." stringByAppendingString:[NSString stringWithUTF8String:option.setting]];
@@ -67,7 +75,67 @@ const Choice* SavedChoice(const GraphicsOption& option) {
 }
 }  // namespace
 
+namespace {
+// The game always draws at 720p. The larger outputs are made from that picture with MetalFX.
+constexpr NSInteger kPictureQualities = 3;
+NSString* const kPictureQualityPreference = @"PictureQuality";
+
+NSInteger PictureQuality() {
+  const NSInteger saved = [NSUserDefaults.standardUserDefaults integerForKey:kPictureQualityPreference];
+  return std::clamp<NSInteger>(saved, 0, kPictureQualities - 1);
+}
+
+UISegmentedControl* PictureQualityControl() {
+  UISegmentedControl* control = [[UISegmentedControl alloc]
+      initWithItems:@[@"720p ดั้งเดิม", @"720p → 1080p", @"720p → เต็มจอ"]];
+  control.selectedSegmentIndex = PictureQuality();
+  [control addAction:[UIAction actionWithHandler:^(UIAction* action) {
+    [NSUserDefaults.standardUserDefaults
+        setInteger:((UISegmentedControl*)action.sender).selectedSegmentIndex
+            forKey:kPictureQualityPreference];
+    ApplyPictureQuality();
+  }] forControlEvents:UIControlEventValueChanged];
+  return control;
+}
+
+UILabel* PictureQualityHelp() {
+  UILabel* label = [UILabel new];
+  label.text = @"เกมวาดภาพที่ 720p เสมอ สองแบบหลังขยายให้คมด้วย MetalFX ซึ่งเป็นตัวขยายภาพของ Apple แบบเดียวกับ FSR ยิ่งละเอียดเครื่องยิ่งร้อน";
+  label.font = [UIFont preferredFontForTextStyle:UIFontTextStyleFootnote];
+  label.textColor = UIColor.secondaryLabelColor;
+  label.numberOfLines = 0;
+  return label;
+}
+}  // namespace
+
+void ApplyPictureQuality() {
+  const auto setOutput = MetalFunction<bool (*)(uint32_t, bool)>("RexMetalSetOutput");
+  if (!setOutput) {
+    return;
+  }
+  const NSInteger quality = PictureQuality();
+  uint32_t height = 720;
+  if (quality == 1) {
+    height = 1080;
+  } else if (quality == 2) {
+    // The screen's short side, up to twice the game's height, as far as MetalFX looks good.
+    const CGSize screen = UIScreen.mainScreen.nativeBounds.size;
+    height = std::clamp<uint32_t>(uint32_t(std::min(screen.width, screen.height)), 720, 1440);
+  }
+  setOutput(height, quality != 0);
+}
+
 void AppendGraphicsPreferences(std::vector<std::string>& arguments) {
+  if (UsesMetalDriver()) {
+    // The driver has its own copy of this option, under its own name.
+    if (const Choice* choice = SavedChoice(kGraphicsOptions[kTextureFilteringOption])) {
+      std::string options = std::string("--anisotropic_override=") + choice->value;
+      if (const char* given = std::getenv("REX_METAL_OPTIONS"); given && *given) {
+        options += std::string(" ") + given;
+      }
+      setenv("REX_METAL_OPTIONS", options.c_str(), 1);
+    }
+  }
   for (const GraphicsOption& option : kGraphicsOptions) {
     if (const Choice* choice = SavedChoice(option)) {
       arguments.emplace_back(std::string("--") + option.setting + "=" + choice->value);
@@ -196,8 +264,16 @@ UIView* CreateGameSettingsPanel(BOOL beforeLaunch, BOOL showHUD,
     [rows.widthAnchor constraintEqualToAnchor:scroll.frameLayoutGuide.widthAnchor],
   ]];
 
+  const bool metal = UsesMetalDriver();
+  if (metal) {
+    AddSettingRow(rows, @"ความละเอียดภาพ", PictureQualityControl());
+    [rows addArrangedSubview:PictureQualityHelp()];
+  }
   auto& registry = rex::GetSettingsRegistry();
   for (const GraphicsOption& option : kGraphicsOptions) {
+    if (metal && !option.metal) {
+      continue;
+    }
     const Choice* saved = beforeLaunch || option.restart ? SavedChoice(option) : nullptr;
     std::string selected;
     if (beforeLaunch) {

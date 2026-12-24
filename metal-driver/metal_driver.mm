@@ -63,6 +63,7 @@
 #include "xenia/ui/window.h"
 #include "xenia/ui/windowed_app_context.h"
 
+DECLARE_bool(metal_presenter_use_metalfx);
 DEFINE_bool(metal_prebuild_stored_pipelines, false,
             "Rebuild every stored shader and pipeline on the compile threads before the guest's "
             "first draw, then use async_shader_compilation as set for the rest of the session",
@@ -84,6 +85,9 @@ bool g_async_after_prebuild = true;
 // Whether the guest picture is stretched over the whole view instead of letterboxed inside it.
 std::atomic<bool> g_fill_display{false};
 
+// Lines of the drawable, which the layer stretches over the view.
+std::atomic<uint32_t> g_output_height{720};
+
 #if TARGET_OS_IPHONE
 constexpr double kGuestAspect = 16.0 / 9.0;
 
@@ -94,9 +98,15 @@ CGFloat DrawableAspectRatio(id, SEL) {
   return g_fill_display.load(std::memory_order_relaxed) ? CGFloat(kGuestAspect) : CGFloat(0);
 }
 
-void AnswerDrawableAspectRatio(UIView* view) {
+CGFloat DrawableHeight(id, SEL) {
+  return CGFloat(g_output_height.load(std::memory_order_relaxed));
+}
+
+void AnswerDrawableShape(UIView* view) {
   class_addMethod([view class], NSSelectorFromString(@"xeniaDrawableAspectRatio"),
                   reinterpret_cast<IMP>(&DrawableAspectRatio), "d@:");
+  class_addMethod([view class], NSSelectorFromString(@"xeniaDrawableHeight"),
+                  reinterpret_cast<IMP>(&DrawableHeight), "d@:");
 }
 
 using HostView = UIView;
@@ -452,6 +462,15 @@ class MetalDriver final : public rex::gpu::IXenosGraphicsDriver {
     }
   }
 
+  // UI thread. The presenter upscales with MetalFX when the output is larger than the picture.
+  void SetOutput(uint32_t height, bool upscale) {
+    g_output_height.store(height, std::memory_order_relaxed);
+    cvars::metal_presenter_use_metalfx = upscale;
+    if (window_) {
+      window_->RefreshSurfaceSize();
+    }
+  }
+
   rex::Result<void> Initialize(rex::IDriverContext& context) override {
     context_ = &context;
     current_ = this;
@@ -482,7 +501,7 @@ class MetalDriver final : public rex::gpu::IXenosGraphicsDriver {
                       "The Metal driver needs a UIKit window with a Metal view");
     }
     view_ = (UIView*)layer.delegate;
-    AnswerDrawableAspectRatio(view_);
+    AnswerDrawableShape(view_);
 #else
     if (window.type != rex::NativeWindow::Type::kCocoa || !window.window) {
       return rex::Err(rex::ErrorCategory::kRuntime, "The Metal driver needs a Cocoa window");
@@ -714,6 +733,18 @@ extern "C" __attribute__((visibility("default"))) bool RexMetalSetFillDisplay(bo
     return false;
   }
   driver->SetFillDisplay(fill);
+  return true;
+}
+
+// Lines of the picture sent to the screen, and whether MetalFX makes them from the game's own.
+// UI thread only. False when no Metal driver is running.
+extern "C" __attribute__((visibility("default"))) bool RexMetalSetOutput(uint32_t height,
+                                                                         bool upscale) {
+  hosted::metal::MetalDriver* driver = hosted::metal::MetalDriver::Current();
+  if (!driver) {
+    return false;
+  }
+  driver->SetOutput(height, upscale);
   return true;
 }
 

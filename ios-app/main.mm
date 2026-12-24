@@ -21,6 +21,7 @@
 #include "game_overlay.h"
 #include "game_settings.h"
 #include "launcher.h"
+#include "metal_functions.h"
 
 #include <SDL3/SDL_hints.h>
 #include <SDL3/SDL_main.h>
@@ -45,14 +46,9 @@ class Wwe2k17App final : public rex::app::TitleApp {
   }
 };
 
-// The direct Metal driver when the app bundles it, otherwise Vulkan on MoltenVK. Setting
-// WWE2K17_GPU=vulkan in the environment selects Vulkan either way.
+// The direct Metal driver, or else Vulkan on MoltenVK.
 void AppendGraphicsDriver(std::vector<std::string>& settings) {
-  NSString* metal = [NSBundle.mainBundle.privateFrameworksPath
-      stringByAppendingPathComponent:@"librexgpu-xenos-metal.dylib"];
-  const char* choice = std::getenv("WWE2K17_GPU");
-  const bool vulkan = choice && std::string(choice) == "vulkan";
-  if (!vulkan && [NSFileManager.defaultManager fileExistsAtPath:metal]) {
+  if (UsesMetalDriver()) {
     settings.emplace_back("--gpu.driver=metal");
     return;
   }
