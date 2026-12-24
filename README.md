@@ -44,7 +44,7 @@ This repository holds only the build recipe, the iOS app shell, the Metal driver
 - In the phone's match the GPU was 80–91% busy, against 22–32% in the Mac's matches, so there is little headroom left at 60 FPS. The phone reached thermal state 1 near the end of a 5.5-minute session; longer sessions on a hot phone have not been measured.
 - A shader the bundled store does not hold is compiled the first time it is drawn, which pauses that frame. Each one pauses only once on a device. The store covers what was played: the menus, the WrestleMania and Raw arenas, a Hell in a Cell cage and the entrances of Brock Lesnar, Roman Reigns and Cesaro. Other arenas, entrances, match types and modes are not recorded.
 - Tag team, multi-man, Royal Rumble and other match types, Universe, MyCareer, Creations and the shop have not been tried. Entrances have been seen on macOS only.
-- The touch layout is the generic one shared by these ports and has not been tuned for a wrestling game. A controller is the better choice.
+- The touch layout is arranged for this game's controls but has not been tried on a phone yet.
 
 ## How it works
 
@@ -190,7 +190,22 @@ On the first launch the game asks to create save data (choose **Yes**) and shows
 
 ## Controls, HUD and settings
 
-**Touch controls.** The landscape overlay provides two analog sticks, a D-pad, ABXY, both bumpers and triggers, stick clicks, View and Menu. Tap **Layout** to drag individual controls, then **Done** to play. Positions are saved, and **Reset** restores the default layout. A connected controller hides the touch controls.
+**Touch controls.** The landscape overlay has every Xbox control, arranged so that the game's button combinations need only two thumbs. Each main button also says what it does in a match.
+
+| To do this | Touch |
+| --- | --- |
+| Run (LT + left stick) | Push the left stick past its rim; the knob turns orange. **LT** also works on its own |
+| Reverse (RT) | The large button beside ABXY |
+| Drag an opponent from a chain grapple (LT + RT + left stick) | Push the left stick past its rim and hold **RT** |
+| Limb targeting (RB + ABXY) | Hold **RB** with the left thumb and tap with the right |
+| Enter or leave the ring (LB + left stick) | Hold **LB** with the right thumb and push the stick towards the ropes |
+| Taunt (D-pad) | Above the left stick |
+
+Because running holds LT, pushing the stick past its rim also presses LT in menus.
+
+Tap **Layout** to drag individual controls, then **Done** to play. Positions are saved, and **Reset** restores the default layout. Positions saved with the earlier generic layout are not carried over. A connected controller hides the touch controls.
+
+[tests/touch_layout_test.cpp](tests/touch_layout_test.cpp) checks the default layout on a range of screen sizes and runs on any machine with a C++20 compiler; its first lines give the command.
 
 **Fit and Fill.** The switch keeps the original aspect ratio (**Fit**) or stretches the image to the full display (**Fill**).
 
@@ -287,6 +302,7 @@ The patches are shared with the other ports they were written for. 0007 to 0016 
 | [templates/](templates) | Code generation template |
 | [ios-cpu/](ios-cpu) | Build of the recompiled executable |
 | [ios-app/](ios-app) | App shell: entry point, touch overlay, settings, audio driver, shader store seeding and sharing |
+| [tests/](tests) | Check of the default touch layout |
 | [mac-app/](mac-app) | Windowed macOS host for testing, with the scripted gamepad |
 | [metal-driver/](metal-driver) | Direct Metal graphics driver built on the XeniOS renderer |
 | [runtime-patches/](runtime-patches) | Patches for the ReXGlue 0.13.1 runtime |

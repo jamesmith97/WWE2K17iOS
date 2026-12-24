@@ -1,5 +1,6 @@
 #import "game_overlay.h"
 #import "game_settings.h"
+#include "touch_layout.h"
 
 #include <algorithm>
 #include <chrono>
@@ -38,8 +39,13 @@ Function MetalFunction(const char* name) {
   return driver ? reinterpret_cast<Function>(dlsym(driver, name)) : nullptr;
 }
 NSString* const kFillDisplayPreference = @"FillDisplay";
-NSString* const kTouchLayoutPreference = @"TouchLayout";
+// Positions saved for the earlier generic layout, under "TouchLayout", do not fit this one.
+NSString* const kTouchLayoutPreference = @"TouchLayoutWrestling";
 NSString* const kHideStatsPreference = @"HidePerformanceHUD";
+
+CGRect ToCGRect(const touch::Rect& rect) {
+  return CGRectMake(rect.x, rect.y, rect.width, rect.height);
+}
 
 CGPoint KeepControlInside(CGPoint center, CGSize size, CGRect area) {
   const CGFloat halfWidth = std::min(size.width, CGRectGetWidth(area)) / 2;
@@ -89,6 +95,8 @@ NSString* ThermalLabel(NSProcessInfoThermalState state) {
 
 @interface GameStick : UIView
 @property(nonatomic, copy) void (^movement)(CGPoint);
+// Called when a push past the rim starts or stops a run. A stick without it only moves.
+@property(nonatomic, copy) void (^running)(BOOL);
 @property(nonatomic) BOOL editingLayout;
 - (void)reset;
 @end
@@ -97,6 +105,8 @@ NSString* ThermalLabel(NSProcessInfoThermalState state) {
   __weak UITouch* _finger;
   UIView* _knob;
   CGPoint _vector;
+  touch::RunGesture _runGesture;
+  BOOL _isRunning;
 }
 
 - (instancetype)initWithFrame:(CGRect)frame {
@@ -135,7 +145,21 @@ NSString* ThermalLabel(NSProcessInfoThermalState state) {
     _vector.y /= length;
   }
   self.movement(_vector);
+  if (self.running) {
+    const CGFloat diameter = std::max<CGFloat>(1, CGRectGetWidth(self.bounds));
+    [self setIsRunning:_runGesture.Update(length * radius / diameter)];
+  }
   [self setNeedsLayout];
+}
+
+- (void)setIsRunning:(BOOL)isRunning {
+  if (_isRunning == isRunning) {
+    return;
+  }
+  _isRunning = isRunning;
+  _knob.backgroundColor = isRunning ? [UIColor.systemOrangeColor colorWithAlphaComponent:0.75]
+                                    : [UIColor colorWithWhite:1 alpha:0.27];
+  self.running(isRunning);
 }
 
 - (void)touchesBegan:(NSSet<UITouch*>*)touches withEvent:(UIEvent*)event {
@@ -165,6 +189,8 @@ NSString* ThermalLabel(NSProcessInfoThermalState state) {
   _finger = nil;
   _vector = CGPointZero;
   self.movement(_vector);
+  _runGesture.Reset();
+  [self setIsRunning:NO];
   [self setNeedsLayout];
 }
 @end
@@ -193,6 +219,8 @@ NSString* ThermalLabel(NSProcessInfoThermalState state) {
   NSMutableDictionary<NSString*, NSArray<NSNumber*>*>* _savedPositions;
   GameStick* _move;
   GameStick* _aim;
+  BOOL _leftTriggerPressed;
+  BOOL _stickRunning;
   NSMutableDictionary<NSNumber*, UIButton*>* _buttons;
   Clock::time_point _lastGamepadCheck;
   Clock::time_point _lastSample;
@@ -272,22 +300,22 @@ NSString* ThermalLabel(NSProcessInfoThermalState state) {
     [self updateDisplayMode];
 
     _buttons = [NSMutableDictionary new];
-    [self addButton:@"A" action:SDL_GAMEPAD_BUTTON_SOUTH color:UIColor.systemGreenColor];
-    [self addButton:@"B" action:SDL_GAMEPAD_BUTTON_EAST color:UIColor.systemRedColor];
-    [self addButton:@"X" action:SDL_GAMEPAD_BUTTON_WEST color:UIColor.systemBlueColor];
-    [self addButton:@"Y" action:SDL_GAMEPAD_BUTTON_NORTH color:UIColor.systemYellowColor];
-    [self addButton:@"↑" action:SDL_GAMEPAD_BUTTON_DPAD_UP color:nil];
-    [self addButton:@"↓" action:SDL_GAMEPAD_BUTTON_DPAD_DOWN color:nil];
-    [self addButton:@"←" action:SDL_GAMEPAD_BUTTON_DPAD_LEFT color:nil];
-    [self addButton:@"→" action:SDL_GAMEPAD_BUTTON_DPAD_RIGHT color:nil];
-    [self addButton:@"LB" action:SDL_GAMEPAD_BUTTON_LEFT_SHOULDER color:nil];
-    [self addButton:@"RB" action:SDL_GAMEPAD_BUTTON_RIGHT_SHOULDER color:nil];
-    [self addButton:@"LT" action:kLeftTrigger color:nil];
-    [self addButton:@"RT" action:kRightTrigger color:nil];
-    [self addButton:@"L3" action:SDL_GAMEPAD_BUTTON_LEFT_STICK color:nil];
-    [self addButton:@"R3" action:SDL_GAMEPAD_BUTTON_RIGHT_STICK color:nil];
-    [self addButton:@"View" action:SDL_GAMEPAD_BUTTON_BACK color:nil];
-    [self addButton:@"Menu" action:SDL_GAMEPAD_BUTTON_START color:nil];
+    [self addButton:@"A" caption:@"Grapple" action:SDL_GAMEPAD_BUTTON_SOUTH color:UIColor.systemGreenColor];
+    [self addButton:@"B" caption:@"Whip/Pin" action:SDL_GAMEPAD_BUTTON_EAST color:UIColor.systemRedColor];
+    [self addButton:@"X" caption:@"Strike" action:SDL_GAMEPAD_BUTTON_WEST color:UIColor.systemBlueColor];
+    [self addButton:@"Y" caption:@"Finisher" action:SDL_GAMEPAD_BUTTON_NORTH color:UIColor.systemYellowColor];
+    [self addButton:@"↑" caption:nil action:SDL_GAMEPAD_BUTTON_DPAD_UP color:nil];
+    [self addButton:@"↓" caption:nil action:SDL_GAMEPAD_BUTTON_DPAD_DOWN color:nil];
+    [self addButton:@"←" caption:nil action:SDL_GAMEPAD_BUTTON_DPAD_LEFT color:nil];
+    [self addButton:@"→" caption:nil action:SDL_GAMEPAD_BUTTON_DPAD_RIGHT color:nil];
+    [self addButton:@"LB" caption:@"Ring/Item" action:SDL_GAMEPAD_BUTTON_LEFT_SHOULDER color:nil];
+    [self addButton:@"RB" caption:@"Limb" action:SDL_GAMEPAD_BUTTON_RIGHT_SHOULDER color:nil];
+    [self addButton:@"LT" caption:@"Run" action:kLeftTrigger color:nil];
+    [self addButton:@"RT" caption:@"Reverse" action:kRightTrigger color:nil];
+    [self addButton:@"L3" caption:@"Target" action:SDL_GAMEPAD_BUTTON_LEFT_STICK color:nil];
+    [self addButton:@"R3" caption:nil action:SDL_GAMEPAD_BUTTON_RIGHT_STICK color:nil];
+    [self addButton:@"View" caption:nil action:SDL_GAMEPAD_BUTTON_BACK color:nil];
+    [self addButton:@"Menu" caption:nil action:SDL_GAMEPAD_BUTTON_START color:nil];
 
     _move = [GameStick new];
     _aim = [GameStick new];
@@ -310,6 +338,7 @@ NSString* ThermalLabel(NSProcessInfoThermalState state) {
     _settingsButton.tintColor = UIColor.whiteColor;
     [_settingsButton setImage:[UIImage systemImageNamed:@"gearshape"] forState:UIControlStateNormal];
     _move.movement = ^(CGPoint value) { [weakOverlay moveStick:SDL_GAMEPAD_AXIS_LEFTX to:value]; };
+    _move.running = ^(BOOL running) { [weakOverlay setStickRunning:running]; };
     _aim.movement = ^(CGPoint value) { [weakOverlay moveStick:SDL_GAMEPAD_AXIS_RIGHTX to:value]; };
     [[NSNotificationCenter defaultCenter] addObserver:self selector:@selector(clearControls)
                                                 name:UIApplicationWillResignActiveNotification object:nil];
@@ -319,13 +348,31 @@ NSString* ThermalLabel(NSProcessInfoThermalState state) {
   return self;
 }
 
-- (void)addButton:(NSString*)title action:(NSInteger)action color:(UIColor*)color {
+// `caption` says what the button does in a match. The game's own prompts show only the letter.
+- (void)addButton:(NSString*)title
+          caption:(NSString*)caption
+           action:(NSInteger)action
+            color:(UIColor*)color {
   UIButton* button = [UIButton buttonWithType:UIButtonTypeCustom];
   button.tag = action;
-  button.accessibilityLabel = title;
-  [button setTitle:title forState:UIControlStateNormal];
-  [button setTitleColor:color ?: UIColor.whiteColor forState:UIControlStateNormal];
-  button.titleLabel.font = [UIFont systemFontOfSize:15 weight:UIFontWeightSemibold];
+  button.accessibilityLabel = caption ? [NSString stringWithFormat:@"%@, %@", title, caption] : title;
+  NSMutableAttributedString* label = [[NSMutableAttributedString alloc]
+      initWithString:title
+          attributes:@{
+            NSFontAttributeName : [UIFont systemFontOfSize:15 weight:UIFontWeightSemibold],
+            NSForegroundColorAttributeName : color ?: UIColor.whiteColor,
+          }];
+  if (caption) {
+    [label appendAttributedString:[[NSAttributedString alloc]
+        initWithString:[@"\n" stringByAppendingString:caption]
+            attributes:@{
+              NSFontAttributeName : [UIFont systemFontOfSize:9 weight:UIFontWeightMedium],
+              NSForegroundColorAttributeName : [UIColor colorWithWhite:1 alpha:0.85],
+            }]];
+  }
+  [button setAttributedTitle:label forState:UIControlStateNormal];
+  button.titleLabel.numberOfLines = 2;
+  button.titleLabel.textAlignment = NSTextAlignmentCenter;
   button.backgroundColor = [UIColor colorWithWhite:0.06 alpha:0.42];
   button.layer.borderColor = [UIColor colorWithWhite:1 alpha:0.20].CGColor;
   button.layer.borderWidth = 1;
@@ -389,18 +436,7 @@ NSString* ThermalLabel(NSProcessInfoThermalState state) {
   [super layoutSubviews];
   _controls.frame = self.bounds;
   const CGRect safe = UIEdgeInsetsInsetRect(self.bounds, self.safeAreaInsets);
-  const CGFloat edge = std::clamp(CGRectGetWidth(safe) * 0.045, 20.0, 42.0);
-  const CGFloat bottomInset = std::clamp(CGRectGetHeight(safe) * 0.05, 17.0, 35.0);
-  const CGFloat left = CGRectGetMinX(safe) + edge;
-  const CGFloat right = CGRectGetMaxX(safe) - edge;
   const CGFloat top = CGRectGetMinY(safe) + 8;
-  const CGFloat bottom = CGRectGetMaxY(safe) - bottomInset;
-  const CGFloat center = CGRectGetMidX(safe);
-  const CGFloat scale = std::clamp(CGRectGetHeight(safe) / 380.0, 0.82, 1.13);
-  const CGFloat stickSize = 106 * scale;
-  const CGFloat key = std::max(44.0, 46 * scale);
-  const CGFloat step = key + 5;
-  const CGFloat gap = 12 * scale;
   const CGFloat toolbarRight = CGRectGetMaxX(safe) - 8;
   const CGFloat displayX = toolbarRight - 112;
   _stats.frame = CGRectMake(CGRectGetMinX(safe) + 8, top, 114, 88);
@@ -415,39 +451,38 @@ NSString* ThermalLabel(NSProcessInfoThermalState state) {
   _settingsButton.frame = CGRectMake(displayX - 52, top, 44, 44);
   _layoutButton.frame = CGRectMake(_editingLayout ? toolbarRight - 72 : displayX - 132, top, 72, 44);
   _resetButton.frame = CGRectMake(CGRectGetMinX(_layoutButton.frame) - 80, top, 72, 44);
-  _move.frame = CGRectMake(left, bottom - stickSize, stickSize, stickSize);
-  _aim.frame = CGRectMake(right - stickSize, bottom - stickSize, stickSize, stickSize);
 
-  void (^place)(NSInteger, CGFloat, CGFloat, CGFloat, CGFloat) =
-      ^(NSInteger action, CGFloat x, CGFloat y, CGFloat width, CGFloat height) {
-        UIButton* b = self->_buttons[@(action)];
-        b.frame = CGRectMake(x - width / 2, y - height / 2, width, height);
-        b.layer.cornerRadius = height * 0.5;
-      };
-  const CGFloat buttonY = bottom - stickSize - step - key / 2 - gap;
-  const CGFloat dpadX = left + step + key / 2;
-  place(SDL_GAMEPAD_BUTTON_DPAD_UP, dpadX, buttonY - step, key, key);
-  place(SDL_GAMEPAD_BUTTON_DPAD_DOWN, dpadX, buttonY + step, key, key);
-  place(SDL_GAMEPAD_BUTTON_DPAD_LEFT, dpadX - step, buttonY, key, key);
-  place(SDL_GAMEPAD_BUTTON_DPAD_RIGHT, dpadX + step, buttonY, key, key);
-
-  const CGFloat actionX = right - step - key / 2;
-  place(SDL_GAMEPAD_BUTTON_NORTH, actionX, buttonY - step, key, key);
-  place(SDL_GAMEPAD_BUTTON_SOUTH, actionX, buttonY + step, key, key);
-  place(SDL_GAMEPAD_BUTTON_WEST, actionX - step, buttonY, key, key);
-  place(SDL_GAMEPAD_BUTTON_EAST, actionX + step, buttonY, key, key);
-  place(SDL_GAMEPAD_BUTTON_LEFT_STICK, left + stickSize + gap + key / 2, bottom - key / 2, key, key);
-  place(SDL_GAMEPAD_BUTTON_RIGHT_STICK, right - stickSize - gap - key / 2, bottom - key / 2, key, key);
-
-  const CGFloat shoulderWidth = 54 * scale;
-  const CGFloat shoulderOffset = step + key / 2 + gap + shoulderWidth / 2;
-  const CGFloat shoulderRow = (key + 5) / 2;
-  place(kLeftTrigger, dpadX + shoulderOffset, buttonY - shoulderRow, shoulderWidth, key);
-  place(SDL_GAMEPAD_BUTTON_LEFT_SHOULDER, dpadX + shoulderOffset, buttonY + shoulderRow, shoulderWidth, key);
-  place(kRightTrigger, actionX - shoulderOffset, buttonY - shoulderRow, shoulderWidth, key);
-  place(SDL_GAMEPAD_BUTTON_RIGHT_SHOULDER, actionX - shoulderOffset, buttonY + shoulderRow, shoulderWidth, key);
-  place(SDL_GAMEPAD_BUTTON_BACK, center - 35, bottom - 22, 62, 44);
-  place(SDL_GAMEPAD_BUTTON_START, center + 35, bottom - 22, 62, 44);
+  const touch::Layout layout = touch::DefaultLayout(
+      {CGRectGetMinX(safe), CGRectGetMinY(safe), CGRectGetWidth(safe), CGRectGetHeight(safe)},
+      CGRectGetMaxX(_stats.frame));
+  _move.frame = ToCGRect(layout.move);
+  _aim.frame = ToCGRect(layout.look);
+  const struct {
+    NSInteger action;
+    touch::Rect rect;
+  } places[] = {
+      {SDL_GAMEPAD_BUTTON_SOUTH, layout.a},
+      {SDL_GAMEPAD_BUTTON_EAST, layout.b},
+      {SDL_GAMEPAD_BUTTON_WEST, layout.x},
+      {SDL_GAMEPAD_BUTTON_NORTH, layout.y},
+      {SDL_GAMEPAD_BUTTON_DPAD_UP, layout.up},
+      {SDL_GAMEPAD_BUTTON_DPAD_DOWN, layout.down},
+      {SDL_GAMEPAD_BUTTON_DPAD_LEFT, layout.left},
+      {SDL_GAMEPAD_BUTTON_DPAD_RIGHT, layout.right},
+      {SDL_GAMEPAD_BUTTON_LEFT_SHOULDER, layout.lb},
+      {SDL_GAMEPAD_BUTTON_RIGHT_SHOULDER, layout.rb},
+      {kLeftTrigger, layout.lt},
+      {kRightTrigger, layout.rt},
+      {SDL_GAMEPAD_BUTTON_LEFT_STICK, layout.l3},
+      {SDL_GAMEPAD_BUTTON_RIGHT_STICK, layout.r3},
+      {SDL_GAMEPAD_BUTTON_BACK, layout.view},
+      {SDL_GAMEPAD_BUTTON_START, layout.menu},
+  };
+  for (const auto& place : places) {
+    UIButton* button = _buttons[@(place.action)];
+    button.frame = ToCGRect(place.rect);
+    button.layer.cornerRadius = place.rect.height / 2;
+  }
 
   const CGRect area = [self controlLayoutArea];
   if (CGRectIsEmpty(area)) {
@@ -624,13 +659,31 @@ NSString* ThermalLabel(NSProcessInfoThermalState state) {
   SDL_SetJoystickVirtualAxis(_stick, axis + 1, static_cast<Sint16>(value.y * SDL_JOYSTICK_AXIS_MAX));
 }
 
+- (void)setStickRunning:(BOOL)running {
+  _stickRunning = running;
+  [self updateLeftTrigger];
+}
+
+// LT is held by its own button, by the run gesture, or by both.
+- (void)updateLeftTrigger {
+  if (_stick) {
+    SDL_SetJoystickVirtualAxis(_stick, SDL_GAMEPAD_AXIS_LEFT_TRIGGER,
+        _leftTriggerPressed || _stickRunning ? SDL_JOYSTICK_AXIS_MAX : SDL_JOYSTICK_AXIS_MIN);
+  }
+}
+
 - (void)setAction:(NSInteger)action pressed:(BOOL)pressed {
+  if (action == kLeftTrigger) {
+    _leftTriggerPressed = pressed;
+    [self updateLeftTrigger];
+    return;
+  }
   if (!_stick) {
     return;
   }
-  if (action == kLeftTrigger || action == kRightTrigger) {
-    const auto axis = action == kLeftTrigger ? SDL_GAMEPAD_AXIS_LEFT_TRIGGER : SDL_GAMEPAD_AXIS_RIGHT_TRIGGER;
-    SDL_SetJoystickVirtualAxis(_stick, axis, pressed ? SDL_JOYSTICK_AXIS_MAX : SDL_JOYSTICK_AXIS_MIN);
+  if (action == kRightTrigger) {
+    SDL_SetJoystickVirtualAxis(_stick, SDL_GAMEPAD_AXIS_RIGHT_TRIGGER,
+        pressed ? SDL_JOYSTICK_AXIS_MAX : SDL_JOYSTICK_AXIS_MIN);
   } else {
     SDL_SetJoystickVirtualButton(_stick, static_cast<int>(action), pressed);
   }
