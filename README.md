@@ -190,7 +190,7 @@ local/build-mac/wwe2k17 --app.root="$PWD/local/mac-run" \
 2. Launch **WWE 2K17** from the home screen. The launcher opens first: tap **เลือกไฟล์เกม** (Choose game file) and pick the disc image in Files, or move the `.iso` to **On My iPhone > WWE 2K17** there. A picked file is copied to that folder; on the phone's own storage the copy takes no extra space.
 3. The launcher checks that the disc is the supported revision. Then **เข้าสังเวียน** (Enter the ring) starts the game. The first launch builds the stored shaders behind a **กำลังเตรียมเชเดอร์** (Preparing shaders) screen.
 
-The launcher also opens **ตั้งค่า** (Settings), where every choice takes effect in the same launch, and **ส่งบันทึกปัญหา** (Send problem log) shares the log of the last run. Passing `--title.game_root=…` on the command line skips the launcher.
+The launcher also opens **ตั้งค่า** (Settings), where every choice takes effect in the same launch, and **ส่งบันทึกปัญหา** (Send problem log) shares the log of the last run together with `app.log`, the app's own log: phone model, memory, chosen settings, the steps of choosing the disc, memory every 30 seconds while playing, and the call stack of a crash. Passing `--title.game_root=…` on the command line skips the launcher.
 
 On the first launch the game asks to create save data (choose **Yes**) and shows its online user agreement: open **View EULA** and **View Privacy Statement** once each, then **Agree**. Xbox Live features are not available.
 

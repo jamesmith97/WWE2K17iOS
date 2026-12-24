@@ -10,6 +10,7 @@
 #include <system_error>
 #include <vector>
 
+#include "app_log.h"
 #include "disc_check.h"
 #include "game_settings.h"
 #include "shader_store_seed.h"
@@ -114,7 +115,9 @@ NSURL* KeepDisc(NSURL* copy) {
   NSURL* kept = [Documents() URLByAppendingPathComponent:kDiscName];
   NSFileManager* files = NSFileManager.defaultManager;
   [files removeItemAtURL:kept error:nil];
-  if (![files moveItemAtURL:copy toURL:kept error:nil]) {
+  NSError* error = nil;
+  if (![files moveItemAtURL:copy toURL:kept error:&error]) {
+    AppLog(@"moving the disc image failed: %@", error);
     return nil;
   }
   // It is the player's own file, several GB large: no use in a backup of the phone.
@@ -146,7 +149,7 @@ size_t RecordedShaders() {
   return most;
 }
 
-// The log of the last run, or nil.
+// The runtime's log of the last run, or nil.
 NSURL* LatestLog() {
   NSArray<NSURL*>* files = [NSFileManager.defaultManager
         contentsOfDirectoryAtURL:[Documents() URLByAppendingPathComponent:@"logs"]
@@ -156,6 +159,9 @@ NSURL* LatestLog() {
   NSURL* latest = nil;
   NSDate* latestDate = nil;
   for (NSURL* file in files) {
+    if ([file.lastPathComponent isEqualToString:AppLogFile().lastPathComponent]) {
+      continue;
+    }
     NSDate* date = nil;
     [file getResourceValue:&date forKey:NSURLContentModificationDateKey error:nil];
     if (date && (!latestDate || [date compare:latestDate] == NSOrderedDescending)) {
@@ -291,7 +297,6 @@ NSURL* LatestLog() {
   _log.titleLabel.font = Font(14, NO);
   [_log setImage:[UIImage systemImageNamed:@"square.and.arrow.up"] forState:UIControlStateNormal];
   [_log addTarget:self action:@selector(shareLog) forControlEvents:UIControlEventTouchUpInside];
-  _log.hidden = LatestLog() == nil;
   [self.view addSubview:_log];
 
   const auto safe = self.view.safeAreaLayoutGuide;
@@ -361,10 +366,13 @@ NSURL* LatestLog() {
 
 - (void)showShaders {
   const size_t count = RecordedShaders();
-  _shaders.text = count
+  // The build is there to be read off a screenshot.
+  NSString* build = [NSBundle.mainBundle objectForInfoDictionaryKey:@"CFBundleVersion"];
+  NSString* shaders = count
       ? [NSString stringWithFormat:@"เชเดอร์ที่บันทึกไว้ %@ รายการ",
             [NSNumberFormatter localizedStringFromNumber:@(count) numberStyle:NSNumberFormatterDecimalStyle]]
       : @"ยังไม่มีเชเดอร์ที่บันทึกไว้ ฉากใหม่อาจสะดุดในครั้งแรก";
+  _shaders.text = [NSString stringWithFormat:@"%@ · บิลด์ %@", shaders, build];
 }
 
 // Tries the discs in order and settles on the first that is right, or on the first one's problem.
@@ -410,6 +418,9 @@ NSURL* LatestLog() {
 }
 
 - (void)showState:(DiscState)state disc:(NSURL*)url {
+  constexpr const char* kStates[] = {"checking", "importing", "no disc", "cannot be read",
+                                     "not a disc", "wrong disc", "ready"};
+  AppLog(@"disc: %s, %@", kStates[size_t(state)], url ? DiscSummary(url) : @"no file");
   _state = state;
   _disc = state == DiscState::kReady ? url : nil;
   NSString* symbol = @"exclamationmark.circle.fill";
@@ -485,11 +496,13 @@ NSURL* LatestLog() {
 }
 
 - (void)documentPickerWasCancelled:(UIDocumentPickerViewController*)picker {
+  AppLog(@"disc picker: cancelled");
   [self lookForDisc];
 }
 
 - (void)documentPicker:(UIDocumentPickerViewController*)picker
     didPickDocumentsAtURLs:(NSArray<NSURL*>*)urls {
+  AppLog(@"disc picker: %lu files", (unsigned long)urls.count);
   if (NSURL* url = urls.firstObject) {
     [self checkDiscs:@[url] picked:YES];
   } else {
@@ -519,12 +532,12 @@ NSURL* LatestLog() {
 }
 
 - (void)shareLog {
-  NSURL* log = LatestLog();
-  if (!log) {
-    return;
+  NSMutableArray<NSURL*>* logs = [NSMutableArray arrayWithObject:AppLogFile()];
+  if (NSURL* run = LatestLog()) {
+    [logs addObject:run];
   }
   UIActivityViewController* sheet =
-      [[UIActivityViewController alloc] initWithActivityItems:@[log] applicationActivities:nil];
+      [[UIActivityViewController alloc] initWithActivityItems:logs applicationActivities:nil];
   sheet.popoverPresentationController.sourceView = _log;
   sheet.popoverPresentationController.sourceRect = _log.bounds;
   [self presentViewController:sheet animated:YES completion:nil];
@@ -541,7 +554,6 @@ NSURL* LatestLog() {
   [_primary setTitle:@"ปิดแอป" forState:UIControlStateNormal];
   _primary.enabled = YES;
   _change.superview.hidden = YES;
-  _log.hidden = LatestLog() == nil;
 }
 
 @end

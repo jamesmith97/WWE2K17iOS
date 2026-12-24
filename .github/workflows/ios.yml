@@ -154,7 +154,7 @@ jobs:
       - name: Check the app's own code
         run: |
           status=0
-          for file in launcher game_overlay performance_hud game_settings shader_store_sharing; do
+          for file in app_log launcher game_overlay performance_hud game_settings shader_store_sharing; do
             xcrun --sdk iphoneos clang++ -target arm64-apple-ios18.0 -std=c++23 -fsyntax-only -Wall \
               -fexperimental-library -fno-char8_t -fobjc-arc -DREX_PHYSICAL_OFFSET_IN_CODE=1 \
               -Ilocal/rexglue-source/include -Ilocal/rexglue-sdk/include -I. \
@@ -267,6 +267,7 @@ jobs:
           mkdir -p local/ipa/Payload
           cp -R local/build-ios/wwe2k17.app local/ipa/Payload/
           app=local/ipa/Payload/wwe2k17.app
+          /usr/libexec/PlistBuddy -c "Set :CFBundleVersion $GITHUB_RUN_NUMBER" "$app/Info.plist"
           codesign --force --sign - "$app"/Frameworks/*.dylib
           codesign --force --sign - --entitlements ios-app/App.entitlements "$app"
           (cd local/ipa && zip -qry "../WWE2K17-$GITHUB_RUN_NUMBER.ipa" Payload)

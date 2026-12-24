@@ -21,6 +21,7 @@
 #include "game_overlay.h"
 #include "game_settings.h"
 #include "launcher.h"
+#include "app_log.h"
 #include "metal_functions.h"
 
 #include <SDL3/SDL_hints.h>
@@ -82,6 +83,7 @@ int main(int argc, char** argv) {
 
     const std::string root(path);
     std::string disc = root + "/WWE 2K17.iso";
+    StartAppLog(documents);
     TuneForDevice();
     // Before anything reads the preferences, which the player can change in the launcher.
     Launcher* launcher = NamesDisc(argc, argv) ? nil : [Launcher launcher];
@@ -103,6 +105,13 @@ int main(int argc, char** argv) {
     for (int i = 1; i < argc; ++i) {
       settings.emplace_back(argv[i]);
     }
+    std::string chosen;
+    for (const std::string& setting : settings) {
+      chosen += " " + setting;
+    }
+    const char* metalOptions = std::getenv("REX_METAL_OPTIONS");
+    AppLog(@"starting the game:%s", chosen.c_str());
+    AppLog(@"Metal options: %s", metalOptions ? metalOptions : "none");
     {
       const auto start = std::chrono::steady_clock::now();
       g_shader_store_seeding = shader_store::SeedFromBundle();
@@ -126,6 +135,8 @@ int main(int argc, char** argv) {
       if (game.LaunchTitle()) {
         launched = true;
         [launcher dismiss];
+        AppLogStatus(@"the game is running");
+        auto statusReport = std::chrono::steady_clock::now();
         auto audioReport = std::chrono::steady_clock::now();
         uint64_t audioUnderruns = 0;
         while (game.RunFrame()) {
@@ -144,11 +155,16 @@ int main(int argc, char** argv) {
               audioUnderruns = stats.underruns;
             }
             audioReport = now;
+            if (now - statusReport >= std::chrono::seconds(30)) {
+              AppLogStatus(@"playing");
+              statusReport = now;
+            }
           }
         }
       }
       [overlay disconnect];
     }
+    AppLog(launched ? @"the game ended" : @"the game did not start");
     const int status = game.Shutdown();
     if (!launched && launcher) {
       [launcher waitAfterFailure];
