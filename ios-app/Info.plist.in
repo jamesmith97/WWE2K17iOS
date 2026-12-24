@@ -36,11 +36,6 @@ ${wwe2k17_icon_info}
     <true/>
     <key>LSSupportsOpeningDocumentsInPlace</key>
     <true/>
-    <key>UIAppFonts</key>
-    <array>
-        <string>Kanit-Regular.ttf</string>
-        <string>Kanit-SemiBold.ttf</string>
-    </array>
     <key>UILaunchScreen</key>
     <dict/>
     <key>UISupportedInterfaceOrientations</key>

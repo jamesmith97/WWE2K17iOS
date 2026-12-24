@@ -196,7 +196,7 @@ The launcher also opens **ตั้งค่า** (Settings), where every choice
 
 On the first launch the game asks to create save data (choose **Yes**) and shows its online user agreement: open **View EULA** and **View Privacy Statement** once each, then **Agree**. Xbox Live features are not available.
 
-**Icon.** The app's icon, title and launcher picture are original 3D renders in [ios-app/art](ios-app/art). The launcher's typeface is [Kanit](third-party/Kanit-OFL.txt). To use another icon, place an asset catalog with an `AppIcon.appiconset` at `local/AppIcon.xcassets` before configuring, or pass `-DWWE2K17_APP_ICON_ASSETS=/path/to/AppIcon.xcassets`.
+**Icon.** The app's icon, title and launcher picture are original 3D renders in [ios-app/art](ios-app/art). To use another icon, place an asset catalog with an `AppIcon.appiconset` at `local/AppIcon.xcassets` before configuring, or pass `-DWWE2K17_APP_ICON_ASSETS=/path/to/AppIcon.xcassets`.
 
 **Memory.** The [entitlements file](ios-app/App.entitlements) requests the [Increased Memory Limit](https://developer.apple.com/documentation/bundleresources/entitlements/com.apple.developer.kernel.increased-memory-limit) entitlement. The test builds were signed with a wildcard development profile that does not grant it, and the game ran without it.
 

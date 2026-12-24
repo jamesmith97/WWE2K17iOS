@@ -2,6 +2,7 @@
 #import "game_settings.h"
 #import "metal_functions.h"
 #include "device_profile.h"
+#include "glass.h"
 #import "shader_store_sharing.h"
 
 #include "../renderer_options.h"
@@ -304,8 +305,15 @@ UIView* CreateGameSettingsPanel(BOOL beforeLaunch, BOOL showHUD,
 
   UIView* card = [UIView new];
   card.translatesAutoresizingMaskIntoConstraints = NO;
-  card.backgroundColor = [UIColor colorWithWhite:0.085 alpha:0.98];
-  card.layer.cornerRadius = 18;
+  card.layer.cornerRadius = 28;
+  if (beforeLaunch) {
+    UIVisualEffectView* glass = GlassPane(28, [UIColor colorWithWhite:0.04 alpha:0.7]);
+    glass.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
+    [card addSubview:glass];
+  } else {
+    // Glass over the running game would take time from its own drawing.
+    card.backgroundColor = [UIColor colorWithWhite:0.085 alpha:0.98];
+  }
   [backdrop addSubview:card];
 
   UILabel* title = [UILabel new];

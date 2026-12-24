@@ -18,6 +18,7 @@
 #include "disc_check.h"
 #include "game_files.h"
 #include "game_settings.h"
+#include "glass.h"
 #include "shader_store_seed.h"
 
 namespace {
@@ -54,19 +55,58 @@ UIColor* Color(uint32_t rgb, CGFloat alpha = 1) {
                           blue:(rgb & 255) / 255.0 alpha:alpha];
 }
 
-// Kanit, shipped with the app, or the system's font if it is missing.
-UIFont* Font(CGFloat size, BOOL bold) {
-  return [UIFont fontWithName:bold ? @"Kanit-SemiBold" : @"Kanit-Regular" size:size]
-      ?: [UIFont systemFontOfSize:size weight:bold ? UIFontWeightSemibold : UIFontWeightRegular];
-}
+UIColor* Gold() { return Color(0xF2D08A); }
 
 UILabel* Label(CGFloat size, BOOL bold, UIColor* color) {
   UILabel* label = [UILabel new];
-  label.font = Font(size, bold);
+  label.font = [UIFont systemFontOfSize:size weight:bold ? UIFontWeightSemibold : UIFontWeightRegular];
   label.textColor = color;
   label.adjustsFontSizeToFitWidth = YES;
   label.minimumScaleFactor = 0.7;
   return label;
+}
+
+UIImage* Symbol(NSString* name, CGFloat size, UIColor* color) {
+  UIImageSymbolConfiguration* configuration =
+      [UIImageSymbolConfiguration configurationWithPointSize:size weight:UIImageSymbolWeightMedium];
+  return [[UIImage systemImageNamed:name withConfiguration:configuration]
+      imageWithTintColor:color renderingMode:UIImageRenderingModeAlwaysOriginal];
+}
+
+void SetTitle(UIButton* button, NSString* title, CGFloat size, UIColor* color) {
+  UIButtonConfiguration* configuration = button.configuration;
+  configuration.attributedTitle = [[NSAttributedString alloc]
+      initWithString:title
+          attributes:@{NSFontAttributeName : [UIFont systemFontOfSize:size weight:UIFontWeightSemibold],
+                       NSForegroundColorAttributeName : color}];
+  configuration.titleLineBreakMode = NSLineBreakByTruncatingTail;
+  button.configuration = configuration;
+}
+
+// A small glass capsule with one line of text.
+UIView* Chip(UILabel* label) {
+  UIVisualEffectView* chip = GlassPane(-1, nil);
+  label.translatesAutoresizingMaskIntoConstraints = NO;
+  [chip.contentView addSubview:label];
+  [NSLayoutConstraint activateConstraints:@[
+    [chip.heightAnchor constraintEqualToConstant:28],
+    [label.leadingAnchor constraintEqualToAnchor:chip.contentView.leadingAnchor constant:12],
+    [label.trailingAnchor constraintEqualToAnchor:chip.contentView.trailingAnchor constant:-12],
+    [label.centerYAnchor constraintEqualToAnchor:chip.contentView.centerYAnchor],
+  ]];
+  return chip;
+}
+
+CAGradientLayer* Shade(CGPoint from, CGPoint to, NSArray* alphas) {
+  CAGradientLayer* shade = [CAGradientLayer layer];
+  NSMutableArray* colors = [NSMutableArray array];
+  for (NSNumber* alpha in alphas) {
+    [colors addObject:(id)Color(0x000000, alpha.doubleValue).CGColor];
+  }
+  shade.colors = colors;
+  shade.startPoint = from;
+  shade.endPoint = to;
+  return shade;
 }
 
 std::string ExecutableHash(std::istream& image, const disc::Extent& executable) {
@@ -293,48 +333,6 @@ NSURL* LatestLog() {
 
 }  // namespace
 
-// A rounded button filled with a vertical gradient.
-@interface LauncherButton : UIButton
-- (instancetype)initWithColors:(NSArray*)colors border:(UIColor*)border font:(UIFont*)font;
-@end
-
-@implementation LauncherButton {
-  NSArray* _colors;
-}
-
-- (instancetype)initWithColors:(NSArray*)colors border:(UIColor*)border font:(UIFont*)font {
-  if (self = [super initWithFrame:CGRectZero]) {
-    _colors = colors;
-    self.titleLabel.font = font;
-    self.titleLabel.adjustsFontSizeToFitWidth = YES;
-    [self setTitleColor:UIColor.whiteColor forState:UIControlStateNormal];
-    [self setTitleColor:Color(0xFFFFFF, 0.6) forState:UIControlStateDisabled];
-    CAGradientLayer* fill = (CAGradientLayer*)self.layer;
-    fill.colors = colors;
-    fill.cornerRadius = 5;
-    fill.borderWidth = 1;
-    fill.borderColor = border.CGColor;
-  }
-  return self;
-}
-
-+ (Class)layerClass {
-  return CAGradientLayer.class;
-}
-
-- (void)setHighlighted:(BOOL)highlighted {
-  [super setHighlighted:highlighted];
-  self.alpha = highlighted ? 0.7 : 1;
-}
-
-- (void)setEnabled:(BOOL)enabled {
-  [super setEnabled:enabled];
-  ((CAGradientLayer*)self.layer).colors =
-      enabled ? _colors : @[(id)Color(0x4A2026).CGColor, (id)Color(0x2C1216).CGColor];
-}
-
-@end
-
 @interface LauncherController : UIViewController <UIDocumentPickerDelegate>
 @property(nonatomic, readonly) BOOL finished;
 @property(nonatomic, readonly) NSURL* game;
@@ -343,7 +341,8 @@ NSURL* LatestLog() {
 
 @implementation LauncherController {
   UIImageView* _arena;
-  UIView* _panel;
+  NSArray<CAGradientLayer*>* _shades;
+  UIView* _statusBadge;
   UIImageView* _statusIcon;
   UILabel* _status;
   UILabel* _detail;
@@ -355,8 +354,8 @@ NSURL* LatestLog() {
   UILabel* _picture;
   UILabel* _controller;
   UIProgressView* _progress;
-  LauncherButton* _primary;
-  LauncherButton* _update;
+  UIButton* _primary;
+  UIButton* _update;
   UIStackView* _tools;
   UIButton* _report;
   UIView* _settingsPanel;
@@ -367,24 +366,37 @@ NSURL* LatestLog() {
   Stop _stop;
 }
 
-- (UILabel*)addRow:(NSString*)name to:(UIStackView*)rows {
-  UILabel* title = Label(13, NO, Color(0xC9C4C2));
+// A line on the panel. Returns the label for its value.
+- (UILabel*)addRow:(NSString*)name symbol:(NSString*)symbol to:(UIStackView*)rows {
+  UIView* line = [UIView new];
+  line.backgroundColor = Color(0xFFFFFF, 0.12);
+  [line.heightAnchor constraintEqualToConstant:0.5].active = YES;
+  [rows addArrangedSubview:line];
+  UIImageView* icon = [[UIImageView alloc] initWithImage:Symbol(symbol, 12, Gold())];
+  icon.contentMode = UIViewContentModeCenter;
+  UILabel* title = Label(13, NO, Color(0xD6D0CC));
   title.text = name;
   UILabel* value = Label(13, YES, UIColor.whiteColor);
   value.textAlignment = NSTextAlignmentRight;
   [title setContentHuggingPriority:UILayoutPriorityRequired forAxis:UILayoutConstraintAxisHorizontal];
-  UIStackView* row = [[UIStackView alloc] initWithArrangedSubviews:@[title, value]];
-  row.spacing = 10;
+  UIStackView* row = [[UIStackView alloc] initWithArrangedSubviews:@[icon, title, value]];
+  row.spacing = 8;
+  [icon.widthAnchor constraintEqualToConstant:20].active = YES;
+  [row.heightAnchor constraintEqualToConstant:28].active = YES;
   [rows addArrangedSubview:row];
   return value;
 }
 
-- (LauncherButton*)quietButton:(NSString*)title action:(SEL)action {
-  LauncherButton* button = [[LauncherButton alloc]
-      initWithColors:@[(id)Color(0x1D1A22, 0.85).CGColor, (id)Color(0x131117, 0.85).CGColor]
-              border:Color(0xFFFFFF, 0.18)
-                font:Font(14, NO)];
-  [button setTitle:title forState:UIControlStateNormal];
+- (UIButton*)glassButton:(NSString*)title symbol:(NSString*)symbol action:(SEL)action {
+  UIButtonConfiguration* configuration = GlassButtonConfiguration(false);
+  configuration.image = Symbol(symbol, 16, Gold());
+  configuration.imagePlacement = NSDirectionalRectEdgeTop;
+  configuration.imagePadding = 4;
+  configuration.contentInsets = NSDirectionalEdgeInsetsMake(6, 4, 6, 4);
+  configuration.cornerStyle = UIButtonConfigurationCornerStyleFixed;
+  configuration.background.cornerRadius = 20;
+  UIButton* button = [UIButton buttonWithConfiguration:configuration primaryAction:nil];
+  SetTitle(button, title, 11.5, UIColor.whiteColor);
   [button addTarget:self action:action forControlEvents:UIControlEventTouchUpInside];
   return button;
 }
@@ -396,98 +408,108 @@ NSURL* LatestLog() {
   self.view.clipsToBounds = YES;
   _arena = [[UIImageView alloc] initWithImage:[UIImage imageNamed:@"launcher-arena.jpg"]];
   [self.view addSubview:_arena];
+  // Darker behind the buttons and along the bottom.
+  _shades = @[Shade(CGPointMake(0, 0.5), CGPointMake(0.75, 0.5), @[@0.8, @0.4, @0]),
+              Shade(CGPointMake(0.5, 1), CGPointMake(0.5, 0.5), @[@0.65, @0])];
+  for (CAGradientLayer* shade in _shades) {
+    [self.view.layer addSublayer:shade];
+  }
 
   // On the left: the game, and what to do.
-  UIColor* gold = Color(0xFFD778);
-  UILabel* build = Label(14, YES, gold);
-  build.text = [NSString stringWithFormat:@"Build %ld", long(AppBuild())];
+  UILabel* build = Label(12, YES, Gold());
+  build.text = [NSString stringWithFormat:@"BUILD %ld", long(AppBuild())];
+  _memory = Label(12, YES, UIColor.whiteColor);
+  UIStackView* chips = [[UIStackView alloc] initWithArrangedSubviews:@[Chip(build), Chip(_memory), [UIView new]]];
+  chips.spacing = 8;
   UIImageView* title = [[UIImageView alloc] initWithImage:[UIImage imageNamed:@"launcher-title.png"]];
   title.contentMode = UIViewContentModeScaleAspectFit;
   title.isAccessibilityElement = YES;
   title.accessibilityLabel = @"WWE 2K17";
   title.accessibilityTraits |= UIAccessibilityTraitHeader;
-  UILabel* subtitle = Label(12.5, NO, Color(0xC9C4C2));
+  UILabel* subtitle = Label(12, NO, Color(0xC9C4C2));
   subtitle.text = @"Xbox 360 · iOS Native Port · ภาษาไทย";
-  _memory = Label(12.5, NO, UIColor.whiteColor);
 
-  _primary = [[LauncherButton alloc]
-      initWithColors:@[(id)Color(0xD3122A).CGColor, (id)Color(0x8F0719).CGColor]
-              border:Color(0xFF7A7A, 0.35)
-                font:Font(23, YES)];
+  UIButtonConfiguration* play = GlassButtonConfiguration(true);
+  play.baseBackgroundColor = Color(0xB5122A);
+  play.cornerStyle = UIButtonConfigurationCornerStyleCapsule;
+  play.imagePadding = 10;
+  _primary = [UIButton buttonWithConfiguration:play primaryAction:nil];
   [_primary addTarget:self action:@selector(primaryTapped) forControlEvents:UIControlEventTouchUpInside];
 
-  _update = [self quietButton:@"อัปเดต" action:@selector(updateTapped)];
-  _report = [self quietButton:@"แจ้งบัค" action:@selector(shareLog:)];
+  _update = [self glassButton:@"อัปเดต" symbol:@"arrow.down.circle" action:@selector(updateTapped)];
+  _report = [self glassButton:@"แจ้งบัค" symbol:@"exclamationmark.bubble" action:@selector(shareLog:)];
   _tools = [[UIStackView alloc] initWithArrangedSubviews:@[
-    [self quietButton:@"ตั้งค่า" action:@selector(openSettings)],
-    [self quietButton:@"ไฟล์เกม" action:@selector(openFiles:)],
+    [self glassButton:@"ตั้งค่า" symbol:@"slider.horizontal.3" action:@selector(openSettings)],
+    [self glassButton:@"ไฟล์เกม" symbol:@"folder" action:@selector(openFiles:)],
     _report,
     _update,
   ]];
   _tools.spacing = 8;
   _tools.distribution = UIStackViewDistributionFillEqually;
 
-  LauncherButton* support = [self quietButton:@" สนับสนุนผมได้ที่นี่ครับ" action:@selector(openContact)];
-  [support setImage:[UIImage systemImageNamed:@"heart.fill"] forState:UIControlStateNormal];
-  support.tintColor = Color(0xF0283F);
-  [support setTitleColor:gold forState:UIControlStateNormal];
-  UIButton* contact = [UIButton buttonWithType:UIButtonTypeSystem];
-  [contact setTitle:@"ติดต่อสอบถาม · by JPCPhone" forState:UIControlStateNormal];
-  contact.titleLabel.font = Font(13, YES);
-  contact.titleLabel.adjustsFontSizeToFitWidth = YES;
-  contact.tintColor = gold;
-  [contact addTarget:self action:@selector(openContact) forControlEvents:UIControlEventTouchUpInside];
+  UIButtonConfiguration* heart = GlassButtonConfiguration(false);
+  heart.image = Symbol(@"heart.fill", 13, Color(0xFF4A60));
+  heart.imagePadding = 6;
+  heart.contentInsets = NSDirectionalEdgeInsetsMake(6, 14, 6, 14);
+  heart.cornerStyle = UIButtonConfigurationCornerStyleCapsule;
+  UIButton* support = [UIButton buttonWithConfiguration:heart primaryAction:nil];
+  SetTitle(support, @"สนับสนุนผมได้ที่นี่ครับ", 13, UIColor.whiteColor);
+  UIButton* contact = [UIButton buttonWithConfiguration:[UIButtonConfiguration plainButtonConfiguration]
+                                          primaryAction:nil];
+  SetTitle(contact, @"ติดต่อสอบถาม · by JPCPhone", 12.5, Gold());
+  for (UIButton* button in @[support, contact]) {
+    [button addTarget:self action:@selector(openContact) forControlEvents:UIControlEventTouchUpInside];
+  }
   UIStackView* credit = [[UIStackView alloc] initWithArrangedSubviews:@[support, contact]];
-  credit.spacing = 8;
-  credit.distribution = UIStackViewDistributionFillEqually;
+  credit.spacing = 4;
+  credit.distribution = UIStackViewDistributionFillProportionally;
 
   UIStackView* column = [[UIStackView alloc]
-      initWithArrangedSubviews:@[build, title, subtitle, _memory, _primary, _tools, credit]];
+      initWithArrangedSubviews:@[chips, title, subtitle, _primary, _tools, credit]];
   column.translatesAutoresizingMaskIntoConstraints = NO;
   column.axis = UILayoutConstraintAxisVertical;
-  column.spacing = 8;
-  [column setCustomSpacing:4 afterView:build];
-  [column setCustomSpacing:2 afterView:subtitle];
+  column.spacing = 10;
+  [column setCustomSpacing:8 afterView:chips];
+  [column setCustomSpacing:2 afterView:title];
   [self.view addSubview:column];
 
   // On the right: how the game's files and the phone are doing.
-  _panel = [UIView new];
-  _panel.translatesAutoresizingMaskIntoConstraints = NO;
-  _panel.backgroundColor = Color(0x0B080C, 0.88);
-  _panel.layer.cornerRadius = 14;
-  _panel.layer.borderWidth = 1;
-  _panel.layer.borderColor = Color(0xFFD778, 0.35).CGColor;
-  [self.view addSubview:_panel];
-  UILabel* heading = Label(17, YES, UIColor.whiteColor);
-  heading.text = @"สถานะเกม";
+  UIVisualEffectView* panel = GlassPane(28, Color(0x0B080C, 0.6));
+  panel.translatesAutoresizingMaskIntoConstraints = NO;
+  [self.view addSubview:panel];
   _statusIcon = [UIImageView new];
-  _statusIcon.contentMode = UIViewContentModeScaleAspectFit;
-  _status = Label(14, YES, UIColor.whiteColor);
+  _statusIcon.translatesAutoresizingMaskIntoConstraints = NO;
+  _statusIcon.contentMode = UIViewContentModeCenter;
+  _statusBadge = [UIView new];
+  _statusBadge.layer.cornerRadius = 21;
+  [_statusBadge addSubview:_statusIcon];
+  _status = Label(16, YES, UIColor.whiteColor);
   _detail = Label(12, NO, Color(0xC9C4C2));
   _detail.numberOfLines = 2;
   UIStackView* texts = [[UIStackView alloc] initWithArrangedSubviews:@[_status, _detail]];
   texts.axis = UILayoutConstraintAxisVertical;
-  UIStackView* state = [[UIStackView alloc] initWithArrangedSubviews:@[_statusIcon, texts]];
-  state.spacing = 10;
+  UIStackView* state = [[UIStackView alloc] initWithArrangedSubviews:@[_statusBadge, texts]];
+  state.spacing = 12;
   state.alignment = UIStackViewAlignmentCenter;
   _progress = [[UIProgressView alloc] initWithProgressViewStyle:UIProgressViewStyleDefault];
-  _progress.progressTintColor = Color(0xD3122A);
-  UIStackView* rows = [[UIStackView alloc] initWithArrangedSubviews:@[heading, state, _progress]];
+  _progress.progressTintColor = Gold();
+  UIStackView* rows = [[UIStackView alloc] initWithArrangedSubviews:@[state, _progress]];
   rows.translatesAutoresizingMaskIntoConstraints = NO;
   rows.axis = UILayoutConstraintAxisVertical;
-  rows.spacing = 7;
-  _program = [self addRow:@"default.xex" to:rows];
-  _files = [self addRow:@"ไฟล์เกม" to:rows];
-  _saves = [self addRow:@"เซฟเกม" to:rows];
-  _picture = [self addRow:@"ความละเอียด" to:rows];
-  _controller = [self addRow:@"จอย" to:rows];
-  _shaders = [self addRow:@"เชเดอร์ที่บันทึกไว้" to:rows];
-  [_panel addSubview:rows];
+  [rows setCustomSpacing:4 afterView:state];
+  [rows setCustomSpacing:6 afterView:_progress];
+  _program = [self addRow:@"default.xex" symbol:@"cpu" to:rows];
+  _files = [self addRow:@"ไฟล์เกม" symbol:@"folder" to:rows];
+  _saves = [self addRow:@"เซฟเกม" symbol:@"internaldrive" to:rows];
+  _picture = [self addRow:@"ความละเอียด" symbol:@"sparkles.tv" to:rows];
+  _controller = [self addRow:@"จอย" symbol:@"gamecontroller" to:rows];
+  _shaders = [self addRow:@"เชเดอร์" symbol:@"paintpalette" to:rows];
+  [panel.contentView addSubview:rows];
 
   const auto safe = self.view.safeAreaLayoutGuide;
-  NSLayoutConstraint* width = [column.widthAnchor constraintEqualToConstant:380];
+  NSLayoutConstraint* width = [column.widthAnchor constraintEqualToConstant:372];
   width.priority = UILayoutPriorityDefaultHigh;
-  NSLayoutConstraint* panelWidth = [_panel.widthAnchor constraintEqualToConstant:300];
+  NSLayoutConstraint* panelWidth = [panel.widthAnchor constraintEqualToConstant:300];
   panelWidth.priority = UILayoutPriorityDefaultHigh + 1;
   [NSLayoutConstraint activateConstraints:@[
     [column.leadingAnchor constraintEqualToAnchor:safe.leadingAnchor constant:16],
@@ -495,21 +517,23 @@ NSURL* LatestLog() {
     width,
     [title.heightAnchor constraintEqualToAnchor:title.widthAnchor
                                      multiplier:title.image.size.height / std::max<CGFloat>(title.image.size.width, 1)],
-    [_primary.heightAnchor constraintEqualToConstant:56],
-    [_tools.heightAnchor constraintEqualToConstant:44],
-    [credit.heightAnchor constraintEqualToConstant:44],
-    [_panel.leadingAnchor constraintGreaterThanOrEqualToAnchor:column.trailingAnchor constant:16],
-    [_panel.trailingAnchor constraintEqualToAnchor:safe.trailingAnchor constant:-16],
-    [_panel.centerYAnchor constraintEqualToAnchor:safe.centerYAnchor],
+    [_primary.heightAnchor constraintEqualToConstant:58],
+    [_tools.heightAnchor constraintEqualToConstant:58],
+    [credit.heightAnchor constraintEqualToConstant:38],
+    [panel.leadingAnchor constraintGreaterThanOrEqualToAnchor:column.trailingAnchor constant:16],
+    [panel.trailingAnchor constraintEqualToAnchor:safe.trailingAnchor constant:-16],
+    [panel.centerYAnchor constraintEqualToAnchor:safe.centerYAnchor],
     panelWidth,
-    [_panel.widthAnchor constraintGreaterThanOrEqualToConstant:260],
-    [rows.leadingAnchor constraintEqualToAnchor:_panel.leadingAnchor constant:16],
-    [rows.trailingAnchor constraintEqualToAnchor:_panel.trailingAnchor constant:-16],
-    [rows.topAnchor constraintEqualToAnchor:_panel.topAnchor constant:12],
-    [rows.bottomAnchor constraintEqualToAnchor:_panel.bottomAnchor constant:-14],
-    [_statusIcon.widthAnchor constraintEqualToConstant:24],
-    [_statusIcon.heightAnchor constraintEqualToConstant:24],
-    [state.heightAnchor constraintEqualToConstant:58],
+    [panel.widthAnchor constraintGreaterThanOrEqualToConstant:258],
+    [rows.leadingAnchor constraintEqualToAnchor:panel.leadingAnchor constant:16],
+    [rows.trailingAnchor constraintEqualToAnchor:panel.trailingAnchor constant:-16],
+    [rows.topAnchor constraintEqualToAnchor:panel.topAnchor constant:12],
+    [rows.bottomAnchor constraintEqualToAnchor:panel.bottomAnchor constant:-14],
+    [_statusBadge.widthAnchor constraintEqualToConstant:42],
+    [_statusBadge.heightAnchor constraintEqualToConstant:42],
+    [_statusIcon.centerXAnchor constraintEqualToAnchor:_statusBadge.centerXAnchor],
+    [_statusIcon.centerYAnchor constraintEqualToAnchor:_statusBadge.centerYAnchor],
+    [state.heightAnchor constraintEqualToConstant:56],
   ]];
 
   [self showPhone];
@@ -533,6 +557,12 @@ NSURL* LatestLog() {
     const CGFloat scale = std::max(size.width / image.width, size.height / image.height);
     _arena.frame = CGRectMake(0, 0, image.width * scale, image.height * scale);
   }
+  [CATransaction begin];
+  [CATransaction setDisableActions:YES];
+  for (CAGradientLayer* shade in _shades) {
+    shade.frame = self.view.bounds;
+  }
+  [CATransaction commit];
 }
 
 - (UIInterfaceOrientationMask)supportedInterfaceOrientations {
@@ -551,9 +581,13 @@ NSURL* LatestLog() {
   const MemoryAllowance memory = AppMemoryAllowance();
   const double megabytes = memory.limit / (1024 * 1024);
   AppLog(@"memory limit %.0f MB, raised: %s", megabytes, memory.raised ? "yes" : "no");
-  _memory.text = [NSString stringWithFormat:memory.raised ? @"✓ ปลดแรมแล้ว · ใช้ได้ %.0f MB"
-                                                          : @"✕ ยังไม่ปลดแรม · ใช้ได้ %.0f MB", megabytes];
-  _memory.textColor = memory.raised ? Color(0x37C871) : Color(0xFFB347);
+  NSMutableAttributedString* text = [[NSMutableAttributedString alloc]
+      initWithString:[NSString stringWithFormat:memory.raised ? @"●  ปลดแรมแล้ว · %.0f MB"
+                                                              : @"●  ยังไม่ปลดแรม · %.0f MB", megabytes]];
+  [text addAttribute:NSForegroundColorAttributeName
+               value:memory.raised ? Color(0x4CD987) : Color(0xFFB347)
+               range:NSMakeRange(0, 1)];
+  _memory.attributedText = text;
   const size_t shaders = RecordedShaders();
   _shaders.text = shaders ? [NSString stringWithFormat:@"%zu รายการ", shaders] : @"ยังไม่มี";
   _saves.text = HasSaves() ? @"มีเซฟ" : @"ยังไม่มี";
@@ -714,8 +748,8 @@ NSURL* LatestLog() {
          found.example.c_str());
   _state = found.state;
   _game = found.state == GameState::kReady ? GameFolder() : nil;
-  NSString* symbol = @"exclamationmark.circle.fill";
-  UIColor* tint = Color(0xFFD778);
+  NSString* symbol = @"exclamationmark";
+  UIColor* tint = Gold();
   switch (found.state) {
     case GameState::kChecking:
       _status.text = @"กำลังตรวจไฟล์เกม…";
@@ -768,8 +802,8 @@ NSURL* LatestLog() {
       _detail.text = found.changed
           ? [NSString stringWithFormat:@"มีไฟล์ที่แก้ไข %zu ไฟล์ (mods)", found.changed]
           : @"กดเข้าสังเวียนเพื่อเริ่ม";
-      symbol = @"checkmark.circle.fill";
-      tint = Color(0x37C871);
+      symbol = @"checkmark";
+      tint = Color(0x4CD987);
       break;
   }
   const BOOL ready = found.state == GameState::kReady;
@@ -777,14 +811,31 @@ NSURL* LatestLog() {
   _program.text = ready || found.state == GameState::kVerifying ? @"✓ พบแล้ว" : working ? @"…" : @"ยังไม่พบ";
   _files.text = !ready ? (working ? @"…" : @"ไม่พร้อม")
       : found.files ? [NSString stringWithFormat:@"%zu ไฟล์", found.files] : @"✓ มีโฟลเดอร์ Game";
-  _statusIcon.image = [UIImage systemImageNamed:working ? @"hourglass.circle.fill" : symbol];
-  _statusIcon.tintColor = tint;
+  [self showIcon:working ? @"hourglass" : symbol color:tint];
   const BOOL longWork = found.state == GameState::kUnpacking || found.state == GameState::kVerifying;
   _progress.progress = 0;
-  _progress.alpha = longWork ? 1 : 0.25;
-  [_primary setTitle:longWork ? @"ยกเลิก" : ready || working ? @"เข้าสังเวียน" : @"เลือกไฟล์ ISO"
-            forState:UIControlStateNormal];
-  _primary.enabled = longWork || !working;
+  _progress.alpha = longWork ? 1 : 0;
+  if (longWork) {
+    [self showPrimary:@"ยกเลิก" symbol:@"xmark" enabled:YES];
+  } else if (ready || working) {
+    [self showPrimary:@"เข้าสังเวียน" symbol:@"play.fill" enabled:ready];
+  } else {
+    [self showPrimary:@"เลือกไฟล์ ISO" symbol:@"opticaldisc" enabled:YES];
+  }
+}
+
+- (void)showIcon:(NSString*)symbol color:(UIColor*)color {
+  _statusIcon.image = Symbol(symbol, 19, color);
+  _statusBadge.backgroundColor = [color colorWithAlphaComponent:0.16];
+}
+
+- (void)showPrimary:(NSString*)title symbol:(NSString*)symbol enabled:(BOOL)enabled {
+  UIButtonConfiguration* configuration = _primary.configuration;
+  configuration.image = Symbol(symbol, 16, UIColor.whiteColor);
+  _primary.configuration = configuration;
+  SetTitle(_primary, title, 20, UIColor.whiteColor);
+  _primary.enabled = enabled;
+  _primary.alpha = enabled ? 1 : 0.55;
 }
 
 - (void)primaryTapped {
@@ -804,8 +855,7 @@ NSURL* LatestLog() {
   } else if (_state != GameState::kReady) {
     [self pickDisc];
   } else {
-    [_primary setTitle:@"กำลังเข้าเกม…" forState:UIControlStateNormal];
-    _primary.enabled = NO;
+    [self showPrimary:@"กำลังเข้าเกม…" symbol:@"hourglass" enabled:NO];
     self.view.userInteractionEnabled = NO;
     _finished = YES;
   }
@@ -885,8 +935,7 @@ NSURL* LatestLog() {
   AppLog(@"newest build: %ld", long(newest));
   _newestBuild = newest;
   if (newest > AppBuild()) {
-    [_update setTitle:@"มีอัปเดต" forState:UIControlStateNormal];
-    [_update setTitleColor:Color(0xFFD778) forState:UIControlStateNormal];
+    SetTitle(_update, @"มีอัปเดต", 11.5, Gold());
   }
 }
 
@@ -961,13 +1010,12 @@ NSURL* LatestLog() {
   self.view.userInteractionEnabled = YES;
   _status.text = @"เปิดเกมไม่สำเร็จ";
   _detail.text = @"กดแจ้งบัคเพื่อส่ง log ให้ช่วยดูสาเหตุ";
-  _statusIcon.image = [UIImage systemImageNamed:@"xmark.circle.fill"];
-  _statusIcon.tintColor = Color(0xF0283F);
-  [_primary setTitle:@"ปิดแอป" forState:UIControlStateNormal];
-  _primary.enabled = YES;
+  [self showIcon:@"xmark" color:Color(0xFF4A60)];
+  [self showPrimary:@"ปิดแอป" symbol:@"xmark" enabled:YES];
   // Only the log can still be sent.
   for (UIButton* button in _tools.arrangedSubviews) {
     button.enabled = button == _report;
+    button.alpha = button.enabled ? 1 : 0.5;
   }
 }
 
