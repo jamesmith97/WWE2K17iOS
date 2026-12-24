@@ -250,7 +250,7 @@ bool KeepDisc(NSURL* copy) {
   return true;
 }
 
-NSString* Size(uint64_t bytes) {
+NSString* FileSize(uint64_t bytes) {
   return [NSByteCountFormatter stringFromByteCount:(long long)bytes
                                         countStyle:NSByteCountFormatterCountStyleFile];
 }
@@ -617,7 +617,7 @@ NSURL* LatestLog() {
 
 - (void)showProgress:(int)percent of:(uint64_t)total {
   _progress.progress = percent / 100.0f;
-  _detail.text = [NSString stringWithFormat:@"%d%% ของ %@ อย่าเพิ่งปิดแอป", percent, Size(total)];
+  _detail.text = [NSString stringWithFormat:@"%d%% ของ %@ อย่าเพิ่งปิดแอป", percent, FileSize(total)];
 }
 
 // The unpacked game if there is one, or else a disc image to unpack.
@@ -752,11 +752,11 @@ NSURL* LatestLog() {
     case GameState::kCutOff:
       _status.text = @"ไฟล์ ISO ไม่ครบ";
       _detail.text = [NSString stringWithFormat:@"มี %@ แต่ต้องมีอย่างน้อย %@ โหลดหรือคัดลอกใหม่",
-                                                Size(found.has), Size(found.needs)];
+                                                FileSize(found.has), FileSize(found.needs)];
       break;
     case GameState::kNoSpace:
       _status.text = @"พื้นที่ในเครื่องไม่พอ";
-      _detail.text = [NSString stringWithFormat:@"ว่าง %@ ต้องใช้ %@", Size(found.has), Size(found.needs)];
+      _detail.text = [NSString stringWithFormat:@"ว่าง %@ ต้องใช้ %@", FileSize(found.has), FileSize(found.needs)];
       break;
     case GameState::kIncomplete:
       _status.text = @"ไฟล์เกมไม่ครบ";
@@ -869,7 +869,7 @@ NSURL* LatestLog() {
     NSNumber* size = nil;
     [disc getResourceValue:&size forKey:NSURLFileSizeKey error:nil];
     NSString* title = [NSString stringWithFormat:@"ลบ %@ (%@)", disc.lastPathComponent,
-                                                 Size(size.unsignedLongLongValue)];
+                                                 FileSize(size.unsignedLongLongValue)];
     add(title, UIAlertActionStyleDestructive, ^{
       [NSFileManager.defaultManager removeItemAtURL:disc error:nil];
       [self lookForGame];
