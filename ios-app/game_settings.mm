@@ -26,26 +26,26 @@ struct GraphicsOption {
 };
 
 constexpr Choice kResolution[] = {{"1×", "1"}, {"2×", "2"}};
-constexpr Choice kAntialiasing[] = {{"Off", "none"}, {"FXAA", "fxaa"}};
-constexpr Choice kFrameRate[] = {{"Unlimited", "0"}, {"30 FPS", "30"}, {"60 FPS", "60"}};
-constexpr Choice kReadback[] = {{"Off", "none"}, {"Fast", "fast"}, {"Full", "full"}};
-constexpr Choice kTextureCompatibility[] = {{"Off", "false"}, {"On", "true"}};
-constexpr Choice kTextureFiltering[] = {{"Game", "-1"}, {"Off", "0"}, {"2×", "2"}, {"4×", "3"}};
-constexpr Choice kCommandBatching[] = {{"Off", "true"}, {"On", "false"}};
-constexpr Choice kDisplayDensity[] = {{"Reduced", "false"}, {"Native", "true"}};
-constexpr Choice kGammaTarget[] = {{"sRGB", "false"}, {"16-bit", "true"}};
+constexpr Choice kAntialiasing[] = {{"ปิด", "none"}, {"FXAA", "fxaa"}};
+constexpr Choice kFrameRate[] = {{"ไม่จำกัด", "0"}, {"30 FPS", "30"}, {"60 FPS", "60"}};
+constexpr Choice kReadback[] = {{"ปิด", "none"}, {"เร็ว", "fast"}, {"เต็ม", "full"}};
+constexpr Choice kTextureCompatibility[] = {{"ปิด", "false"}, {"เปิด", "true"}};
+constexpr Choice kTextureFiltering[] = {{"ตามเกม", "-1"}, {"ปิด", "0"}, {"2×", "2"}, {"4×", "3"}};
+constexpr Choice kCommandBatching[] = {{"ปิด", "true"}, {"เปิด", "false"}};
+constexpr Choice kDisplayDensity[] = {{"ลดลง", "false"}, {"เต็ม", "true"}};
+constexpr Choice kGammaTarget[] = {{"sRGB", "false"}, {"16 บิต", "true"}};
 constexpr GraphicsOption kGraphicsOptions[] = {
-    {"Frame Rate Limit", "gpu.frame_limit", nullptr, kFrameRate, false},
-    {"GPU Readback", "gpu.xenos.readback_resolve", nullptr, kReadback, false},
-    {"Texture Fetch Compatibility", "gpu.xenos.allow_invalid_fetch_constants", nullptr,
+    {"จำกัดเฟรมเรต", "gpu.frame_limit", nullptr, kFrameRate, false},
+    {"อ่านข้อมูลกลับจาก GPU", "gpu.xenos.readback_resolve", nullptr, kReadback, false},
+    {"โหมดเข้ากันได้ของเท็กซ์เจอร์", "gpu.xenos.allow_invalid_fetch_constants", nullptr,
      kTextureCompatibility, false},
-    {"Anisotropic Filtering", "gpu.anisotropic_override", nullptr, kTextureFiltering, false},
-    {"GPU Command Batching", "gpu.vulkan.submit_on_primary_buffer_end", nullptr, kCommandBatching, false},
-    {"Display Output (Next Launch)", "ui.sdl.high_pixel_density", nullptr, kDisplayDensity, true},
-    {"Gamma Target (Next Launch)", "gpu.xenos.gamma_render_target_as_unorm16", nullptr, kGammaTarget, true},
-    {"Render Resolution (Next Launch)", "gpu.resolution_scale_x", "gpu.resolution_scale_y",
+    {"ความคมชัดพื้นผิว (Anisotropic)", "gpu.anisotropic_override", nullptr, kTextureFiltering, false},
+    {"รวมชุดคำสั่ง GPU", "gpu.vulkan.submit_on_primary_buffer_end", nullptr, kCommandBatching, false},
+    {"ความละเอียดจอ (มีผลเมื่อเปิดใหม่)", "ui.sdl.high_pixel_density", nullptr, kDisplayDensity, true},
+    {"รูปแบบแกมมา (มีผลเมื่อเปิดใหม่)", "gpu.xenos.gamma_render_target_as_unorm16", nullptr, kGammaTarget, true},
+    {"ความละเอียดภาพเกม (มีผลเมื่อเปิดใหม่)", "gpu.resolution_scale_x", "gpu.resolution_scale_y",
      kResolution, true},
-    {"Antialiasing (Next Launch)", "gpu.xenos.swap_post_effect", nullptr, kAntialiasing, true},
+    {"ลบรอยหยัก (มีผลเมื่อเปิดใหม่)", "gpu.xenos.swap_post_effect", nullptr, kAntialiasing, true},
 };
 
 NSString* SettingKey(const GraphicsOption& option) {
@@ -140,12 +140,12 @@ UIView* CreateGameSettingsPanel(BOOL showHUD, void (^setHUDVisible)(BOOL), void 
   [backdrop addSubview:card];
 
   UILabel* title = [UILabel new];
-  title.text = @"Settings";
+  title.text = @"ตั้งค่า";
   title.font = [UIFont preferredFontForTextStyle:UIFontTextStyleTitle2];
   title.accessibilityTraits |= UIAccessibilityTraitHeader;
   UIButton* done = [UIButton systemButtonWithImage:[UIImage systemImageNamed:@"xmark"]
                                   target:nil action:nullptr];
-  done.accessibilityLabel = @"Close Settings";
+  done.accessibilityLabel = @"ปิดหน้าตั้งค่า";
   [done addAction:[UIAction actionWithHandler:^(UIAction*) { close(); }]
       forControlEvents:UIControlEventTouchUpInside];
   UIStackView* header = [[UIStackView alloc] initWithArrangedSubviews:@[title, done]];
@@ -202,7 +202,7 @@ UIView* CreateGameSettingsPanel(BOOL showHUD, void (^setHUDVisible)(BOOL), void 
     AddSettingRow(rows, [NSString stringWithUTF8String:option.title], GraphicsControl(option, selected));
   }
 
-  AddSettingRow(rows, @"Background shader compilation",
+  AddSettingRow(rows, @"สร้างเชเดอร์เบื้องหลัง",
                 background_shaders::Control(wwe2k17::kBackgroundByDefault));
   [rows addArrangedSubview:background_shaders::Help()];
 
@@ -211,7 +211,7 @@ UIView* CreateGameSettingsPanel(BOOL showHUD, void (^setHUDVisible)(BOOL), void 
   [hud addAction:[UIAction actionWithHandler:^(UIAction* action) {
     setHUDVisible(((UISwitch*)action.sender).isOn);
   }] forControlEvents:UIControlEventValueChanged];
-  AddSettingRow(rows, @"Performance HUD", hud);
+  AddSettingRow(rows, @"แสดงแถบประสิทธิภาพ", hud);
 
   static constexpr double speeds[] = {0.5, 1.0, 2.0};
   UISegmentedControl* speed = [[UISegmentedControl alloc] initWithItems:@[@"½×", @"1×", @"2×"]];
@@ -226,7 +226,7 @@ UIView* CreateGameSettingsPanel(BOOL showHUD, void (^setHUDVisible)(BOOL), void 
       rex::Clock::SetGuestTimeScalar(speeds[index]);
     }
   }] forControlEvents:UIControlEventValueChanged];
-  AddSettingRow(rows, @"Game Speed (Cheat)", speed);
+  AddSettingRow(rows, @"ความเร็วเกม (สูตรโกง)", speed);
   [rows addArrangedSubview:CreateShaderStoreRow()];
   return backdrop;
 }

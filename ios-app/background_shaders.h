@@ -21,7 +21,7 @@ inline UISwitch* Control(bool defaultValue) {
 
 inline UILabel* Help() {
   UILabel* label = [UILabel new];
-  label.text = @"Applies after you fully close and reopen the game. Can reduce pauses in new areas. Some effects may briefly appear late or look wrong.";
+  label.text = @"มีผลหลังปิดเกมสนิทแล้วเปิดใหม่ ช่วยลดอาการภาพหยุดในฉากใหม่ แต่บางเอฟเฟกต์อาจขึ้นช้าหรือเพี้ยนชั่วครู่";
   label.font = [UIFont preferredFontForTextStyle:UIFontTextStyleFootnote];
   label.textColor = UIColor.secondaryLabelColor;
   label.numberOfLines = 0;

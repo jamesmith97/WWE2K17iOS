@@ -35,8 +35,8 @@ int main() {
   };
   for (const auto& s : screens) {
     const Rect safe{s.side, 0, s.width - 2 * s.side, s.height - s.bottom};
-    const Rect stats{safe.x + 8, 8, 114, 88};
-    const auto l = touch::DefaultLayout(safe, stats.right());
+    const Rect stats{safe.x + 8, 8, 168, 72};  // PerformanceHUD.size
+    const auto l = touch::DefaultLayout(safe);
     const struct { const char* name; Rect rect; } controls[] = {
         {"move", l.move}, {"look", l.look}, {"A", l.a},       {"B", l.b},       {"X", l.x},
         {"Y", l.y},       {"up", l.up},     {"down", l.down}, {"left", l.left}, {"right", l.right},

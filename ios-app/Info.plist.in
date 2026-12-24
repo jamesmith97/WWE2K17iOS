@@ -3,7 +3,11 @@
 <plist version="1.0">
 <dict>
     <key>CFBundleDevelopmentRegion</key>
-    <string>en</string>
+    <string>th</string>
+    <key>CFBundleLocalizations</key>
+    <array>
+        <string>th</string>
+    </array>
     <key>CFBundleDisplayName</key>
     <string>WWE 2K17</string>
     <key>CFBundleName</key>

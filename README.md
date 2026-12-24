@@ -178,7 +178,7 @@ local/build-mac/wwe2k17 --app.root="$PWD/local/mac-run" \
 
 1. Sign `local/build-ios/wwe2k17.app` with your development identity, or sideload it. The bundle ID is `org.wwe2k17recomp.ios`. The bundle contains compiled game code, so keep it with your private build outputs.
 2. Copy the verified disc image to `Documents/WWE 2K17.iso` inside the app's container.
-3. Launch **WWE 2K17** from the home screen. The first launch builds the stored shaders behind a **Preparing shaders** screen.
+3. Launch **WWE 2K17** from the home screen. The first launch builds the stored shaders behind a **กำลังเตรียมเชเดอร์** (Preparing shaders) screen.
 
 On the first launch the game asks to create save data (choose **Yes**) and shows its online user agreement: open **View EULA** and **View Privacy Statement** once each, then **Agree**. Xbox Live features are not available.
 
@@ -190,7 +190,7 @@ On the first launch the game asks to create save data (choose **Yes**) and shows
 
 ## Controls, HUD and settings
 
-**Touch controls.** The landscape overlay has every Xbox control, arranged so that the game's button combinations need only two thumbs. Each main button also says what it does in a match.
+**Touch controls.** The landscape overlay has every Xbox control, arranged so that the game's button combinations need only two thumbs. The app's own text is in Thai: each button shows its Xbox letter, as in the game's prompts, and what it does in a match. The game's own text comes from the disc and is not translated.
 
 | To do this | Touch |
 | --- | --- |
@@ -203,17 +203,17 @@ On the first launch the game asks to create save data (choose **Yes**) and shows
 
 Because running holds LT, pushing the stick past its rim also presses LT in menus.
 
-Tap **Layout** to drag individual controls, then **Done** to play. Positions are saved, and **Reset** restores the default layout. Positions saved with the earlier generic layout are not carried over. A connected controller hides the touch controls.
+Tap **แก้ไข** (Edit) to drag individual controls, then **เสร็จ** (Done) to play. Positions are saved, and **รีเซ็ต** (Reset) restores the default layout. Positions saved with the earlier generic layout are not carried over. A connected controller hides the touch controls.
 
 [tests/touch_layout_test.cpp](tests/touch_layout_test.cpp) checks the default layout on a range of screen sizes and runs on any machine with a C++20 compiler; its first lines give the command.
 
-**Fit and Fill.** The switch keeps the original aspect ratio (**Fit**) or stretches the image to the full display (**Fill**).
+**Fit and Fill.** The switch keeps the original aspect ratio (**พอดี**) or stretches the image to the full display (**เต็มจอ**).
 
-**Performance HUD.** The panel shows FPS, the app's CPU share, GPU use, memory footprint and the iOS [thermal state](https://developer.apple.com/documentation/foundation/processinfo/thermalstate-swift.enum). The gear button opens the settings panel, where the HUD can be turned off. The FPS figure covers half a second, so a single long frame shows as a brief drop to a few FPS.
+**Performance HUD.** The panel shows FPS and the average frame time, the app's memory footprint and the memory iOS still lets it use, battery level, the time of day and the iOS [thermal state](https://developer.apple.com/documentation/foundation/processinfo/thermalstate-swift.enum). GPU use is in the driver's log lines, see [Performance](#performance). The gear button opens the settings panel, where the HUD can be turned off. The FPS figure covers half a second, so a single long frame shows as a brief drop to a few FPS.
 
-**Recorded Shaders.** The settings panel shows how many shaders and pipelines the phone has recorded. **Share** sends a copy through the iOS share sheet (AirDrop, Messages, Mail, Files). **Import** takes store files someone else shared and adds what is new the next time the game starts, behind the **Preparing shaders** screen. Files recorded for another game or by another version of the app are refused.
+**Recorded Shaders (เชเดอร์ที่บันทึกไว้).** The settings panel shows how many shaders and pipelines the phone has recorded. **แชร์** (Share) sends a copy through the iOS share sheet (AirDrop, Messages, Mail, Files). **นำเข้า** (Import) takes store files someone else shared and adds what is new the next time the game starts, behind the **กำลังเตรียมเชเดอร์** (Preparing shaders) screen. Files recorded for another game or by another version of the app are refused.
 
-**Background shader compilation.** This switch in the settings panel decides what happens to a shader the bundled store does not hold. Off, the default, compiles it before its first draw, which pauses that frame. On compiles it in the background, which can reduce pauses in new areas, though some draws still wait and effects can briefly be missing or look wrong. It takes effect after the game is fully closed and opened again. The stored shaders are built at launch either way.
+**Background shader compilation (สร้างเชเดอร์เบื้องหลัง).** This switch in the settings panel decides what happens to a shader the bundled store does not hold. Off, the default, compiles it before its first draw, which pauses that frame. On compiles it in the background, which can reduce pauses in new areas, though some draws still wait and effects can briefly be missing or look wrong. It takes effect after the game is fully closed and opened again. The stored shaders are built at launch either way.
 
 ## Performance
 
@@ -257,11 +257,11 @@ At boot and at each match load the runtime logs bursts of failed allocations (`P
 
 ### Shader compilation
 
-XeniOS compiles new shaders on background threads by default and meanwhile skips the draw or draws without the pixel shader, which shows as black flashes or wrong colours the first time something appears. With the **Background shader compilation** switch off, as it is by default, the app sets `--async_shader_compilation=false` ([renderer_options.h](renderer_options.h)), so each new shader is compiled before its first draw instead.
+XeniOS compiles new shaders on background threads by default and meanwhile skips the draw or draws without the pixel shader, which shows as black flashes or wrong colours the first time something appears. With the **สร้างเชเดอร์เบื้องหลัง** (Background shader compilation) switch off, as it is by default, the app sets `--async_shader_compilation=false` ([renderer_options.h](renderer_options.h)), so each new shader is compiled before its first draw instead.
 
-The app also sets `--metal_prebuild_stored_pipelines=true`, an option of this project's [driver](metal-driver/metal_driver.mm). At launch the driver builds every pipeline in the stored cache on its compile threads before the game starts, and the app shows a **Preparing shaders** screen with a progress bar. Compilation then returns to the synchronous mode for anything new.
+The app also sets `--metal_prebuild_stored_pipelines=true`, an option of this project's [driver](metal-driver/metal_driver.mm). At launch the driver builds every pipeline in the stored cache on its compile threads before the game starts, and the app shows a **กำลังเตรียมเชเดอร์** (Preparing shaders) screen with a progress bar. Compilation then returns to the synchronous mode for anything new.
 
-The stored cache grows as the game is played. [shader_store_seed.h](ios-app/shader_store_seed.h) adds the shaders and pipelines bundled in the app to the cache on each launch, keeping what the device recorded itself, and [tools/merge_shader_store.py](tools/merge_shader_store.py) merges recordings from several devices into one store. It takes folders or the files players send from **Recorded Shaders**, recognising each file by its header and the title ID its name starts with. Imports in the app are staged and added at the next launch, because the driver appends to the store files while the game runs. The driver records pipelines per graphics API, so recordings from Vulkan or Direct3D emulators cannot be used.
+The stored cache grows as the game is played. [shader_store_seed.h](ios-app/shader_store_seed.h) adds the shaders and pipelines bundled in the app to the cache on each launch, keeping what the device recorded itself, and [tools/merge_shader_store.py](tools/merge_shader_store.py) merges recordings from several devices into one store. It takes folders or the files players send from **เชเดอร์ที่บันทึกไว้** (Recorded Shaders), recognising each file by its header and the title ID its name starts with. Imports in the app are staged and added at the next launch, because the driver appends to the store files while the game runs. The driver records pipelines per graphics API, so recordings from Vulkan or Direct3D emulators cannot be used.
 
 ### Audio
 

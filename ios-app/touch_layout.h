@@ -34,8 +34,7 @@ struct Layout {
 //   LT + RT                chain grapple hold        -> one on each side
 // The face buttons are used most, so they take the right corner. RT, the timed reversal, is the
 // largest button and sits next to them. The D-pad only taunts, so it is out of the way.
-// `statsRight` is the right edge of the performance HUD, which the D-pad keeps clear of.
-inline Layout DefaultLayout(const Rect& safe, double statsRight) {
+inline Layout DefaultLayout(const Rect& safe) {
   const double edge = std::clamp(safe.width * 0.045, 20.0, 42.0);
   const double bottom = safe.bottom() - std::clamp(safe.height * 0.05, 17.0, 35.0);
   const double left = safe.x + edge;
@@ -55,14 +54,14 @@ inline Layout DefaultLayout(const Rect& safe, double statsRight) {
 
   const double dpad = 44;
   const double dpadStep = dpad + 1;
-  const double dpadX = std::max(left + dpadStep + dpad / 2, statsRight + 4 + dpad / 2);
+  const double dpadX = std::max(left + dpadStep + dpad / 2, l.move.midX());
   const double dpadY = std::min(l.move.y, l.lt.y) - gap - dpad / 2 - dpadStep;
   l.up = Centered(dpadX, dpadY - dpadStep, dpad, dpad);
   l.down = Centered(dpadX, dpadY + dpadStep, dpad, dpad);
   l.left = Centered(dpadX - dpadStep, dpadY, dpad, dpad);
   l.right = Centered(dpadX + dpadStep, dpadY, dpad, dpad);
 
-  const double face = std::max(46.0, 52 * scale);
+  const double face = std::max(48.0, 56 * scale);
   const double faceStep = face + 2;
   const double faceX = right - faceStep - face / 2;
   const double faceY = bottom - faceStep - face / 2;
@@ -75,7 +74,8 @@ inline Layout DefaultLayout(const Rect& safe, double statsRight) {
   l.look = {l.x.x - gap - lookSize, bottom - lookSize, lookSize, lookSize};
   const double reverse = 60 * scale;
   l.rt = {l.look.x, l.look.y - gap - reverse, lookSize, reverse};
-  l.lb = Centered(faceX, l.y.y - gap - small / 2, 72 * scale, small);
+  const double enter = 54 * scale;
+  l.lb = Centered(faceX, l.y.y - gap - enter / 2, 84 * scale, enter);
 
   // Rarely used buttons share the space left between the two hands.
   const double center = (l.rb.right() + l.look.x) / 2;
