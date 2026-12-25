@@ -443,13 +443,15 @@ void ApplyRendererOptions() {
   REXGPU_INFO("Metal: renderer options {}", text);
 }
 
+// Not the caches folder: iOS empties that when it wants the space, and what was recorded is worth
+// keeping. The app finds the same folder in shader_store_seed.h.
 std::filesystem::path ShaderStorageRoot() {
-  NSArray<NSString*>* caches =
-      NSSearchPathForDirectoriesInDomains(NSCachesDirectory, NSUserDomainMask, YES);
-  if (caches.count == 0) {
+  NSArray<NSString*>* folders =
+      NSSearchPathForDirectoriesInDomains(NSApplicationSupportDirectory, NSUserDomainMask, YES);
+  if (folders.count == 0) {
     return {};
   }
-  return std::filesystem::path([caches[0] fileSystemRepresentation]) / "rexgpu-xenos-metal";
+  return std::filesystem::path([folders[0] fileSystemRepresentation]) / "rexgpu-xenos-metal";
 }
 
 class MetalDriver final : public rex::gpu::IXenosGraphicsDriver {

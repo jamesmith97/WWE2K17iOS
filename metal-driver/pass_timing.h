@@ -6,8 +6,9 @@
 
 namespace pass_timing {
 
-// Around the creation of a pass's encoder.
-void Attach(void* pass);
+// Around the creation of a pass's encoder. `rows` is how far down the draw that begins it reaches,
+// 0 if not known.
+void Attach(void* pass, unsigned rows);
 void Detach(void* pass);
 
 // At every presented frame. With `report`, writes what the last timed frame took and times the next.

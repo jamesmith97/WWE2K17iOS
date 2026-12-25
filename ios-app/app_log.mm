@@ -6,12 +6,14 @@
 #include <csignal>
 #include <cstdarg>
 #include <cstring>
+#include <ctime>
 #include <utility>
 
 #include <execinfo.h>
 #include <fcntl.h>
 #include <mach/mach.h>
 #include <os/proc.h>
+#include <sys/time.h>
 #include <sys/utsname.h>
 #include <unistd.h>
 
@@ -19,8 +21,12 @@ namespace {
 constexpr unsigned long long kLargestLog = 512 * 1024;
 constexpr double kMegabyte = 1024.0 * 1024.0;
 
+// Whether the log holds a run of the game.
+NSString* const kLogHoldsGame = @"LogHoldsGame";
+
 int g_file = -1;
 NSURL* g_url = nil;
+NSURL* g_backup = nil;
 
 // Only functions that are safe inside a signal handler, with backtrace, which has been called once
 // before so that it has nothing left to load.
@@ -69,9 +75,27 @@ void NoteEvents() {
                                                 usingBlock:^(NSNotification*) { AppLogStatus(what); }];
   }
 }
+// The separate logs that builds up to 15 wrote, one for the app and one for every run.
+void RemoveOldLogs(NSURL* folder) {
+  NSFileManager* files = NSFileManager.defaultManager;
+  for (NSURL* file in [files contentsOfDirectoryAtURL:folder includingPropertiesForKeys:nil options:0
+                                                error:nil]) {
+    NSString* name = file.lastPathComponent;
+    if ([name isEqualToString:@"app.log"] ||
+        ([name hasPrefix:@"wwe2k17_"] && [name hasSuffix:@".log"])) {
+      [files removeItemAtURL:file error:nil];
+    }
+  }
+}
 }  // namespace
 
 NSURL* AppLogFile() { return g_url; }
+
+NSArray<NSURL*>* AppLogFiles() {
+  return [NSFileManager.defaultManager fileExistsAtPath:g_backup.path] ? @[g_backup, g_url] : @[g_url];
+}
+
+void AppLogGame() { [NSUserDefaults.standardUserDefaults setBool:YES forKey:kLogHoldsGame]; }
 
 void AppLog(NSString* format, ...) {
   if (g_file < 0) {
@@ -81,10 +105,15 @@ void AppLog(NSString* format, ...) {
   va_start(arguments, format);
   NSString* message = [[NSString alloc] initWithFormat:format arguments:arguments];
   va_end(arguments);
-  NSString* time = [NSDateFormatter localizedStringFromDate:[NSDate date]
-                                                  dateStyle:NSDateFormatterShortStyle
-                                                  timeStyle:NSDateFormatterMediumStyle];
-  const char* line = [NSString stringWithFormat:@"%@  %@\n", time, message].UTF8String;
+  // As the runtime writes the time, in the same file.
+  timeval now{};
+  gettimeofday(&now, nullptr);
+  tm local{};
+  localtime_r(&now.tv_sec, &local);
+  char time[32];
+  std::strftime(time, sizeof(time), "%Y-%m-%d %H:%M:%S", &local);
+  const char* line = [NSString stringWithFormat:@"%s.%03d I app        %@\n", time,
+                                                int(now.tv_usec / 1000), message].UTF8String;
   write(g_file, line, std::strlen(line));
 }
 
@@ -102,8 +131,17 @@ void StartAppLog(NSURL* documents) {
   NSFileManager* files = NSFileManager.defaultManager;
   NSURL* folder = [documents URLByAppendingPathComponent:@"logs"];
   [files createDirectoryAtURL:folder withIntermediateDirectories:YES attributes:nil error:nil];
-  g_url = [folder URLByAppendingPathComponent:@"app.log"];
-  if ([files attributesOfItemAtPath:g_url.path error:nil].fileSize > kLargestLog) {
+  RemoveOldLogs(folder);
+  g_url = [folder URLByAppendingPathComponent:@"wwe2k17.log"];
+  g_backup = [folder URLByAppendingPathComponent:@"wwe2k17-backup.log"];
+  NSUserDefaults* defaults = NSUserDefaults.standardUserDefaults;
+  if ([defaults boolForKey:kLogHoldsGame]) {
+    if ([files fileExistsAtPath:g_url.path]) {
+      [files removeItemAtURL:g_backup error:nil];
+      [files moveItemAtURL:g_url toURL:g_backup error:nil];
+    }
+    [defaults removeObjectForKey:kLogHoldsGame];
+  } else if ([files attributesOfItemAtPath:g_url.path error:nil].fileSize > kLargestLog) {
     [files removeItemAtURL:g_url error:nil];
   }
   g_file = open(g_url.fileSystemRepresentation, O_WRONLY | O_CREAT | O_APPEND | O_CLOEXEC, 0644);

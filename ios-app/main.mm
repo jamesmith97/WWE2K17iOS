@@ -100,6 +100,7 @@ int main(int argc, char** argv) {
         // Xbox system dialogs (keyboard, message boxes) answer with their default instead of
         // showing the runtime's window, which touch and gamepad input do not reach.
         "--kernel.headless=true",
+        std::string("--log.file_name=") + AppLogFile().fileSystemRepresentation,
     };
     AppendGraphicsDriver(settings);
     AppendGraphicsPreferences(settings);
@@ -111,6 +112,7 @@ int main(int argc, char** argv) {
       chosen += " " + setting;
     }
     const char* metalOptions = std::getenv("REX_METAL_OPTIONS");
+    AppLogGame();
     AppLog(@"starting the game:%s", chosen.c_str());
     AppLog(@"Metal options: %s", metalOptions ? metalOptions : "none");
     {

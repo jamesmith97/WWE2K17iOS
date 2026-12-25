@@ -192,7 +192,7 @@ local/build-mac/wwe2k17 --app.root="$PWD/local/mac-run" \
 
 **ไฟล์เกม** (Game files) unpacks a disc again, compares every byte with what was unpacked, and deletes disc images that are no longer needed. For mods, replace files in **Game** using Files; the check lists them as changed. **อัปเดต** (Update) asks GitHub for the number of the newest build and opens its page; it cannot install it. The launcher also tells whether the app was signed with the raised memory limit; tapping that opens the numbers, what it means and how to get it.
 
-The launcher also opens **ตั้งค่า** (Settings), where every choice takes effect in the same launch, and **แจ้งบัค** (Report a bug), which sends a note, up to three pictures and the logs straight to the developer's [server](tools/report-worker). It also opens by itself after the game closed while being played; nothing is sent until the player taps send. The logs are that of the last run and `app.log`, the app's own log: phone model, memory, chosen settings, the steps of choosing the disc, memory every 30 seconds while playing, and the call stack of a crash. Passing `--title.game_root=…` on the command line skips the launcher.
+The launcher also opens **ตั้งค่า** (Settings), where every choice takes effect in the same launch, and **แจ้งบัค** (Report a bug), which sends a note, up to three pictures and the logs straight to the developer's [server](tools/report-worker). It also opens by itself after the game closed while being played; nothing is sent until the player taps send. There are at most two log files, in `Documents/logs`. `wwe2k17.log` holds the latest use of the app, and the launch after a game was played moves it to `wwe2k17-backup.log`; opening the app without playing leaves the backup alone. The log holds the runtime's lines and the app's own: phone model, memory, chosen settings, the steps of choosing the disc, memory every 30 seconds while playing, and the call stack of a crash. Passing `--title.game_root=…` on the command line skips the launcher.
 
 On the first launch the game asks to create save data (choose **Yes**) and shows its online user agreement: open **View EULA** and **View Privacy Statement** once each, then **Agree**. Xbox Live features are not available.
 
@@ -275,7 +275,7 @@ The game ran from the first build, but one of its threads used 86–97% of a cor
 
 ### Memory
 
-At boot and at each match load the runtime logs bursts of failed allocations (`PhysicalHeap::AllocRange unable to alloc physical memory`). The game sizes its pools by asking for large blocks and halving the request until one fits. Every load completed, so the runtime's default title memory limit, which matches the console's, is kept.
+At boot and at each match load the runtime logs bursts of failed allocations (`PhysicalHeap::AllocRange unable to alloc physical memory`). The game sizes its pools by asking for large blocks and halving the request until one fits. Every load completed, so the runtime's default title memory limit, which matches the console's, is kept. Those lines were 90% of a log, so patch 0018 moves them to the debug level.
 
 ### Shader compilation
 
@@ -283,7 +283,7 @@ XeniOS compiles new shaders on background threads by default and meanwhile skips
 
 The app also sets `--metal_prebuild_stored_pipelines=true`, an option of this project's [driver](metal-driver/metal_driver.mm). At launch the driver builds every pipeline in the stored cache on its compile threads before the game starts, and the app shows a **กำลังเตรียมเชเดอร์** (Preparing shaders) screen with a progress bar. Compilation then returns to the synchronous mode for anything new.
 
-The stored cache grows as the game is played. [shader_store_seed.h](ios-app/shader_store_seed.h) adds the shaders and pipelines bundled in the app to the cache on each launch, keeping what the device recorded itself, and [tools/merge_shader_store.py](tools/merge_shader_store.py) merges recordings from several devices into one store. It takes folders or the files players send from **เชเดอร์ที่บันทึกไว้** (Recorded Shaders), recognising each file by its header and the title ID its name starts with. Imports in the app are staged and added at the next launch, because the driver appends to the store files while the game runs. The driver records pipelines per graphics API, so recordings from Vulkan or Direct3D emulators cannot be used.
+The stored cache grows as the game is played. It lives in Application Support, because iOS empties the caches folder when it wants the space. [shader_store_seed.h](ios-app/shader_store_seed.h) adds the shaders and pipelines bundled in the app to the cache on each launch, keeping what the device recorded itself, and [tools/merge_shader_store.py](tools/merge_shader_store.py) merges recordings from several devices into one store. It takes folders or the files players send from **เชเดอร์ที่บันทึกไว้** (Recorded Shaders), recognising each file by its header and the title ID its name starts with. Imports in the app are staged and added at the next launch, because the driver appends to the store files while the game runs. The driver records pipelines per graphics API, so recordings from Vulkan or Direct3D emulators cannot be used.
 
 ### Audio
 
@@ -310,6 +310,7 @@ The [iOS audio driver](ios-app/remoteio.mm) feeds a stereo RemoteIO device from 
 | [0015](runtime-patches/0015-reset-gpu-ring-on-initialization.patch) | Reset both GPU ring positions when a ring is initialized again |
 | [0016](runtime-patches/0016-memexport-readback-changed-words.patch) | Copy back only the words a shader export changed |
 | [0017](runtime-patches/0017-stream-large-packages.patch) | Read large STFS packages in chunks when a whole-file mapping fails |
+| [0018](runtime-patches/0018-quiet-allocation-probes.patch) | Failed allocation probes logged at the debug level |
 
 The patches are shared with the other ports they were written for. 0007 to 0016 affect the Vulkan fallback driver only.
 

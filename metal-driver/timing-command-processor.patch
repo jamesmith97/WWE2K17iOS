@@ -12,7 +12,7 @@
      ResetMslRenderEncoderStateCache();
      // Note: renderCommandEncoder() returns an autoreleased object, we must
      // retain it.
-+    pass_timing::Attach(pass_descriptor);
++    pass_timing::Attach(pass_descriptor, GetDrawScissorBottom());
      current_render_encoder_ =
          current_command_buffer_->renderCommandEncoder(pass_descriptor);
 +    pass_timing::Detach(pass_descriptor);

@@ -38,9 +38,10 @@ id<MTLCounterSampleBuffer> CreateSamples(id<MTLDevice> device) {
   return nil;
 }
 
-// Such as "1280x720 4x color 70 lS depth 260 lS": size, samples, and each attachment's pixel format
-// with whether it is loaded (l) and stored (s) or resolved (r).
-std::string Describe(MTLRenderPassDescriptor* pass) {
+// Such as "1280x2048 4x rows 720 first 64 color 70 ls depth 252 ls": size, samples, the rows the pass
+// loads and stores, those its first draw reaches, and each attachment's pixel format with whether it
+// is loaded (l) and stored (s) or resolved (r).
+std::string Describe(MTLRenderPassDescriptor* pass, unsigned rows) {
   std::string size;
   std::string text;
   const auto add = [&](const char* kind, MTLRenderPassAttachmentDescriptor* attachment) {
@@ -50,7 +51,9 @@ std::string Describe(MTLRenderPassDescriptor* pass) {
     }
     if (size.empty()) {
       size = std::to_string(texture.width) + "x" + std::to_string(texture.height) + " " +
-             std::to_string(texture.sampleCount) + "x";
+             std::to_string(texture.sampleCount) + "x rows " +
+             std::to_string(pass.renderTargetHeight ?: texture.height) + " first " +
+             std::to_string(rows);
     }
     text += std::string(" ") + kind + " " + std::to_string(NSUInteger(texture.pixelFormat)) + " ";
     text += attachment.loadAction == MTLLoadActionLoad ? "l" : "-";
@@ -117,7 +120,7 @@ void Report() {
 
 }  // namespace
 
-void Attach(void* pass) {
+void Attach(void* pass, unsigned rows) {
   if (!g_timing || g_passes.size() == kPasses) {
     return;
   }
@@ -131,7 +134,7 @@ void Attach(void* pass) {
     }
   }
   const NSUInteger index = g_passes.size() * kSamplesPerPass;
-  g_passes.push_back(Describe(descriptor));
+  g_passes.push_back(Describe(descriptor, rows));
   MTLRenderPassSampleBufferAttachmentDescriptor* samples = descriptor.sampleBufferAttachments[0];
   samples.sampleBuffer = g_samples;
   samples.startOfVertexSampleIndex = index;

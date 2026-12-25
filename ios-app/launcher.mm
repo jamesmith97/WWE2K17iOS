@@ -312,29 +312,6 @@ size_t RecordedShaders() {
   return most;
 }
 
-// The runtime's log of the last run, or nil.
-NSURL* LatestLog() {
-  NSArray<NSURL*>* files = [NSFileManager.defaultManager
-        contentsOfDirectoryAtURL:[Documents() URLByAppendingPathComponent:@"logs"]
-      includingPropertiesForKeys:@[NSURLContentModificationDateKey]
-                         options:NSDirectoryEnumerationSkipsHiddenFiles
-                           error:nil];
-  NSURL* latest = nil;
-  NSDate* latestDate = nil;
-  for (NSURL* file in files) {
-    if ([file.lastPathComponent isEqualToString:AppLogFile().lastPathComponent]) {
-      continue;
-    }
-    NSDate* date = nil;
-    [file getResourceValue:&date forKey:NSURLContentModificationDateKey error:nil];
-    if (date && (!latestDate || [date compare:latestDate] == NSOrderedDescending)) {
-      latest = file;
-      latestDate = date;
-    }
-  }
-  return latest;
-}
-
 }  // namespace
 
 @interface LauncherController : UIViewController <UIDocumentPickerDelegate>
@@ -1014,12 +991,6 @@ NSURL* LatestLog() {
   _picture.text = PictureSummary();
 }
 
-// The app's log and the last run's.
-- (NSArray<NSURL*>*)logs {
-  NSURL* run = LatestLog();
-  return run ? @[AppLogFile(), run] : @[AppLogFile()];
-}
-
 - (void)viewDidAppear:(BOOL)animated {
   [super viewDidAppear:animated];
   if (TakeGameCrashed()) {
@@ -1033,7 +1004,7 @@ NSURL* LatestLog() {
 }
 
 - (void)reportCrash:(BOOL)crashed {
-  [self presentViewController:[[ReportSheet alloc] initWithLogs:self.logs crashed:crashed]
+  [self presentViewController:[[ReportSheet alloc] initWithLogs:AppLogFiles() crashed:crashed]
                      animated:YES completion:nil];
 }
 

@@ -12,7 +12,7 @@
                : 0);
        transfer_encoder_area_height = uint32_t(rp->renderTargetHeight());
        command_processor_.EndSharedComputeEncoder(cmd);
-+      pass_timing::Attach(rp);
++      pass_timing::Attach(rp, 0);
        transfer_encoder = cmd->renderCommandEncoder(rp);
 +      pass_timing::Detach(rp);
        return transfer_encoder;
