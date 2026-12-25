@@ -217,7 +217,7 @@ On the first launch the game asks to create save data (choose **Yes**) and shows
 
 Because running holds LT, pushing the stick past its rim also presses LT in menus.
 
-Tap **แก้ไข** (Edit) to drag individual controls, then **เสร็จ** (Done) to play. Positions are saved, and **รีเซ็ต** (Reset) restores the default layout. Positions saved with the earlier generic layout are not carried over. A connected controller hides the touch controls.
+Tap **แก้ไข** (Edit) to drag individual controls, then **เสร็จ** (Done) to play. While editing, the **โปร่งใส** (Transparency) slider at the top fades all the controls, up to 90%. Both are saved, and **รีเซ็ต** (Reset) restores the defaults. Positions saved with the earlier generic layout are not carried over. A connected controller hides the touch controls.
 
 [tests/touch_layout_test.cpp](tests/touch_layout_test.cpp) checks the default layout on a range of screen sizes and runs on any machine with a C++20 compiler; its first lines give the command.
 

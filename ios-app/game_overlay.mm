@@ -26,6 +26,9 @@ constexpr auto kLetterboxSetting = "gpu.xenos.present_letterbox";
 NSString* const kFillDisplayPreference = @"FillDisplay";
 // Positions saved for the earlier generic layout, under "TouchLayout", do not fit this one.
 NSString* const kTouchLayoutPreference = @"TouchLayoutWrestling";
+// 0 for the controls as drawn, up to kMostTransparent, at which they can still be found.
+NSString* const kTouchTransparencyPreference = @"TouchTransparency";
+constexpr float kMostTransparent = 0.9f;
 
 CGRect ToCGRect(const touch::Rect& rect) {
   return CGRectMake(rect.x, rect.y, rect.width, rect.height);
@@ -158,6 +161,9 @@ CGPoint KeepControlInside(CGPoint center, CGSize size, CGRect area) {
   Clock::time_point _prebuildStart;
   UIButton* _layoutButton;
   UIButton* _resetButton;
+  UIView* _transparencyPanel;
+  UISlider* _transparencySlider;
+  UILabel* _transparencyLabel;
   UIButton* _settingsButton;
   UIView* _settingsPanel;
   UIPanGestureRecognizer* _layoutDrag;
@@ -218,6 +224,8 @@ CGPoint KeepControlInside(CGPoint center, CGSize size, CGRect area) {
     [self addSubview:_prebuildScreen];
 
     _controls = [UIView new];
+    // Each control is blended by itself; blending them as one picture costs a pass over the screen.
+    _controls.layer.allowsGroupOpacity = NO;
     [self addSubview:_controls];
 
     _displayMode = [[UISegmentedControl alloc] initWithItems:@[@"พอดี", @"เต็มจอ"]];
@@ -273,6 +281,8 @@ CGPoint KeepControlInside(CGPoint center, CGSize size, CGRect area) {
     _layoutButton = [self toolbarButton:@"แก้ไข" action:@selector(toggleLayoutEditor)];
     _resetButton = [self toolbarButton:@"รีเซ็ต" action:@selector(resetLayout)];
     _resetButton.hidden = YES;
+    [self addTransparencyPanel];
+    [self showTransparency:[preferences floatForKey:kTouchTransparencyPreference]];
     _settingsButton = [self toolbarButton:nil action:@selector(openSettings)];
     _settingsButton.accessibilityLabel = @"ตั้งค่า";
     _settingsButton.tintColor = UIColor.whiteColor;
@@ -343,6 +353,40 @@ CGPoint KeepControlInside(CGPoint center, CGSize size, CGRect area) {
   return button;
 }
 
+- (void)addTransparencyPanel {
+  _transparencyPanel = [UIView new];
+  _transparencyPanel.backgroundColor = [UIColor colorWithWhite:0.045 alpha:0.60];
+  _transparencyPanel.layer.cornerRadius = 9;
+  _transparencyPanel.hidden = YES;
+  _transparencyLabel = [UILabel new];
+  _transparencyLabel.textColor = UIColor.whiteColor;
+  _transparencyLabel.font = [UIFont monospacedDigitSystemFontOfSize:13 weight:UIFontWeightSemibold];
+  _transparencyLabel.isAccessibilityElement = NO;
+  _transparencySlider = [UISlider new];
+  _transparencySlider.maximumValue = kMostTransparent;
+  _transparencySlider.minimumTrackTintColor = UIColor.whiteColor;
+  _transparencySlider.maximumTrackTintColor = [UIColor colorWithWhite:1 alpha:0.30];
+  _transparencySlider.accessibilityLabel = @"ความโปร่งใสของปุ่ม";
+  [_transparencySlider addTarget:self action:@selector(changeTransparency:)
+                forControlEvents:UIControlEventValueChanged];
+  [_transparencyPanel addSubview:_transparencyLabel];
+  [_transparencyPanel addSubview:_transparencySlider];
+  [self addSubview:_transparencyPanel];
+}
+
+- (void)showTransparency:(float)transparency {
+  transparency = std::isfinite(transparency) ? std::clamp(transparency, 0.0f, kMostTransparent) : 0;
+  _controls.alpha = 1 - transparency;
+  _transparencySlider.value = transparency;
+  _transparencyLabel.text =
+      [NSString stringWithFormat:@"โปร่งใส %ld%%", std::lround(transparency * 100)];
+}
+
+- (void)changeTransparency:(UISlider*)slider {
+  [self showTransparency:slider.value];
+  [NSUserDefaults.standardUserDefaults setFloat:slider.value forKey:kTouchTransparencyPreference];
+}
+
 - (void)openSettings {
   if (_settingsPanel) {
     return;
@@ -397,6 +441,11 @@ CGPoint KeepControlInside(CGPoint center, CGSize size, CGRect area) {
   _settingsButton.frame = CGRectMake(displayX - 52, top, 44, 44);
   _layoutButton.frame = CGRectMake(_editingLayout ? toolbarRight - 72 : displayX - 132, top, 72, 44);
   _resetButton.frame = CGRectMake(CGRectGetMinX(_layoutButton.frame) - 80, top, 72, 44);
+  const CGFloat panelRight = CGRectGetMinX(_resetButton.frame) - 8;
+  const CGFloat panelWidth = std::min<CGFloat>(320, panelRight - CGRectGetMaxX(_stats.frame) - 8);
+  _transparencyPanel.frame = CGRectMake(panelRight - panelWidth, top, panelWidth, 44);
+  _transparencyLabel.frame = CGRectMake(12, 0, 92, 44);
+  _transparencySlider.frame = CGRectMake(112, 0, std::max<CGFloat>(0, panelWidth - 126), 44);
 
   const touch::Layout layout = touch::DefaultLayout(
       {CGRectGetMinX(safe), CGRectGetMinY(safe), CGRectGetWidth(safe), CGRectGetHeight(safe)});
@@ -471,6 +520,7 @@ CGPoint KeepControlInside(CGPoint center, CGSize size, CGRect area) {
   }
   [_layoutButton setTitle:editing ? @"เสร็จ" : @"แก้ไข" forState:UIControlStateNormal];
   _resetButton.hidden = !editing;
+  _transparencyPanel.hidden = !editing;
   _displayMode.hidden = editing;
   _settingsButton.hidden = editing;
   [self setNeedsLayout];
@@ -483,6 +533,8 @@ CGPoint KeepControlInside(CGPoint center, CGSize size, CGRect area) {
 - (void)resetLayout {
   [_savedPositions removeAllObjects];
   [NSUserDefaults.standardUserDefaults removeObjectForKey:kTouchLayoutPreference];
+  [NSUserDefaults.standardUserDefaults removeObjectForKey:kTouchTransparencyPreference];
+  [self showTransparency:0];
   [self setNeedsLayout];
 }
 
