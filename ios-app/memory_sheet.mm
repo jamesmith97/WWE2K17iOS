@@ -1,13 +1,25 @@
 #import "memory_sheet.h"
 
+#include <cmath>
+
 #include "device_status.h"
 #include "glass.h"
 
 namespace {
 UIColor* Gold() { return [UIColor colorWithRed:0.95 green:0.82 blue:0.54 alpha:1]; }
 
-NSString* Gigabytes(double bytes) {
-  return [NSString stringWithFormat:@"%.1f GB", bytes / (1024.0 * 1024 * 1024)];
+constexpr double kMegabyte = 1024.0 * 1024.0;
+constexpr double kGigabyte = 1024.0 * kMegabyte;
+
+NSString* Amount(double bytes) {
+  return bytes < kGigabyte ? [NSString stringWithFormat:@"%.0f MB", bytes / kMegabyte]
+                           : [NSString stringWithFormat:@"%.1f GB", bytes / kGigabyte];
+}
+
+// iOS leaves out what it keeps for itself, such as 5.5 of 6 GB. Phones are sold with whole ones.
+NSString* PhoneMemory() {
+  return [NSString stringWithFormat:@"%.0f GB",
+                                    std::ceil(NSProcessInfo.processInfo.physicalMemory / kGigabyte)];
 }
 
 UILabel* Line(NSString* text, UIFont* font, UIColor* color) {
@@ -29,6 +41,11 @@ UIStackView* Column(NSArray<UIView*>* views, CGFloat spacing) {
 UIView* Number(NSString* name, NSString* value) {
   UILabel* number = Line(value, [UIFont systemFontOfSize:20 weight:UIFontWeightBold], UIColor.whiteColor);
   UILabel* title = Line(name, [UIFont systemFontOfSize:12], [UIColor colorWithWhite:1 alpha:0.7]);
+  for (UILabel* label in @[number, title]) {
+    label.numberOfLines = 1;
+    label.adjustsFontSizeToFitWidth = YES;
+    label.minimumScaleFactor = 0.6;
+  }
   number.textAlignment = title.textAlignment = NSTextAlignmentCenter;
   UIStackView* tile = Column(@[number, title], 2);
   tile.backgroundColor = [UIColor colorWithWhite:1 alpha:0.08];
@@ -98,16 +115,22 @@ NSString* const kHow =
   top.translatesAutoresizingMaskIntoConstraints = NO;
 
   UIStackView* numbers = [[UIStackView alloc] initWithArrangedSubviews:@[
-    Number(@"แรมของเครื่อง", Gigabytes(NSProcessInfo.processInfo.physicalMemory)),
-    Number(@"แอปนี้ใช้ได้สูงสุด", Gigabytes(memory.limit)),
-    Number(@"ใช้อยู่ตอนนี้", Gigabytes(memory.used)),
+    Number(@"แรมของเครื่อง", PhoneMemory()),
+    Number(@"แอปนี้ใช้ได้สูงสุด", Amount(memory.limit)),
+    Number(@"ใช้อยู่ตอนนี้", Amount(memory.used)),
   ]];
   numbers.spacing = 8;
   numbers.distribution = UIStackViewDistributionFillEqually;
 
-  NSMutableArray<UIView*>* parts = [NSMutableArray arrayWithObjects:numbers,
-      Section(@"สถานะของเครื่องนี้", memory.raised ? kRaised : kNotRaised),
-      Section(@"ปลดแรมคืออะไร", kMeaning), nil];
+  // Side by side, for a screen that is wide and low.
+  UIStackView* texts = [[UIStackView alloc] initWithArrangedSubviews:@[
+    Section(@"สถานะของเครื่องนี้", memory.raised ? kRaised : kNotRaised),
+    Section(@"ปลดแรมคืออะไร", kMeaning),
+  ]];
+  texts.spacing = 24;
+  texts.distribution = UIStackViewDistributionFillEqually;
+  texts.alignment = UIStackViewAlignmentTop;
+  NSMutableArray<UIView*>* parts = [NSMutableArray arrayWithObjects:numbers, texts, nil];
   if (!memory.raised) {
     [parts addObject:Section(@"วิธีปลดแรม", kHow)];
   }
@@ -122,10 +145,12 @@ NSString* const kHow =
 
   UILayoutGuide* safe = self.view.safeAreaLayoutGuide;
   UIView* content = card.contentView;
-  NSLayoutConstraint* wide = [card.widthAnchor constraintEqualToConstant:600];
+  NSLayoutConstraint* wide = [card.widthAnchor constraintEqualToConstant:740];
   // As tall as the text, until the screen ends.
   NSLayoutConstraint* tall = [_scroll.heightAnchor constraintEqualToAnchor:body.heightAnchor];
-  wide.priority = tall.priority = UILayoutPriorityDefaultHigh;
+  // The width comes first: otherwise the card may turn narrow and tall to suit the text.
+  wide.priority = UILayoutPriorityRequired - 1;
+  tall.priority = UILayoutPriorityDefaultLow;
   [NSLayoutConstraint activateConstraints:@[
     [card.centerXAnchor constraintEqualToAnchor:safe.centerXAnchor],
     [card.centerYAnchor constraintEqualToAnchor:self.view.centerYAnchor],

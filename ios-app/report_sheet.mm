@@ -95,7 +95,7 @@
   NSLayoutConstraint* tall = [card.heightAnchor constraintEqualToConstant:300];
   tall.priority = UILayoutPriorityDefaultHigh;
   NSLayoutConstraint* wide = [card.widthAnchor constraintEqualToConstant:620];
-  wide.priority = UILayoutPriorityDefaultHigh;
+  wide.priority = UILayoutPriorityRequired - 1;
   [NSLayoutConstraint activateConstraints:@[
     [card.topAnchor constraintEqualToAnchor:self.view.topAnchor constant:12],
     [card.centerXAnchor constraintEqualToAnchor:safe.centerXAnchor],
