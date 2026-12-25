@@ -1,0 +1,423 @@
+#include "texture_mods.h"
+
+#import <Foundation/Foundation.h>
+#import <Metal/Metal.h>
+#import <QuartzCore/QuartzCore.h>
+#include <TargetConditionals.h>
+#if TARGET_OS_IPHONE
+#include <os/proc.h>
+#endif
+
+#include <algorithm>
+#include <atomic>
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
+#include <map>
+#include <mutex>
+#include <string>
+#include <unordered_map>
+#include <unordered_set>
+#include <utility>
+#include <vector>
+
+#include <rex/logging/log_category.h>
+
+#pragma clang diagnostic push
+#pragma clang diagnostic ignored "-Weverything"
+#define STB_IMAGE_STATIC
+#define STB_IMAGE_IMPLEMENTATION
+#define STBI_ONLY_PNG
+#define STBI_ONLY_JPEG
+#define STBI_ONLY_TGA
+#define STBI_NO_STDIO
+#define STBI_MAX_DIMENSIONS 4096
+#include "stb/stb_image.h"
+#pragma clang diagnostic pop
+
+// In the build's stb_image_write.c. Its header does not declare it.
+extern "C" unsigned char* stbi_write_png_to_mem(const unsigned char* pixels, int stride, int width,
+                                                int height, int channels, int* length);
+
+namespace texture_mods {
+namespace {
+
+using texture_files::GuestLevel;
+using texture_files::Picture;
+
+// Smaller textures are not worth a file, and the console packs them another way.
+constexpr uint32_t kSmallestDump = 64;
+// A texture whose contents changed this often is a film or the like.
+constexpr unsigned kMostContents = 6;
+// Bytes that wait to be written. A texture beyond this is written when it loads again.
+constexpr size_t kDumpBacklog = 256 << 20;
+// Left for the game when a picture loads, and how long the GPU may still use one after its last use.
+constexpr size_t kFreeMemory = 700 << 20;
+constexpr CFTimeInterval kKeepSeconds = 2;
+
+struct Replacement {
+  enum class State { kFile, kLoading, kReady, kFailed };
+  std::string path;
+  bool bgra = false;
+  State state = State::kFile;
+  id<MTLTexture> texture = nil;
+  unsigned users = 0;
+  std::map<uint32_t, id<MTLTexture>> views;  // By swizzle.
+};
+
+struct Retired {
+  CFTimeInterval at;
+  std::vector<id<MTLTexture>> textures;
+};
+
+struct Used {
+  uint64_t hash = 0;
+  unsigned contents = 0;
+  Replacement* replacement = nullptr;
+};
+
+struct Finished {
+  Replacement* replacement;
+  id<MTLTexture> texture;  // Owned. Nil if the picture could not be used.
+};
+
+struct State {
+  // Command thread only. Replacements stay where they are: the map's nodes do not move.
+  std::unordered_map<uint64_t, Replacement> replacements;
+  std::unordered_map<const void*, Used> used;
+  std::vector<Retired> retired;
+  std::string dumpFolder;
+  std::unordered_set<uint64_t> dumped;
+  id<MTLDevice> device = nil;
+  dispatch_queue_t loading = nullptr;
+  dispatch_queue_t dumping = nullptr;
+
+  std::atomic<size_t> dumpBacklog{0};
+  std::atomic<bool> anyFinished{false};
+  std::mutex mutex;
+  std::vector<Finished> finished;  // Under the mutex.
+};
+
+// The hash a file's name begins with, or false.
+bool HashOf(NSString* name, uint64_t* hash) {
+  const char* text = name.UTF8String;
+  if (!text || std::strlen(text) < 16) {
+    return false;
+  }
+  const std::string digits(text, 16);
+  if (digits.find_first_not_of("0123456789abcdefABCDEF") != std::string::npos) {
+    return false;
+  }
+  *hash = std::strtoull(digits.c_str(), nullptr, 16);
+  return true;
+}
+
+State* Create() {
+  const char* mods = std::getenv("REX_METAL_MODS");
+  const char* dump = std::getenv("REX_METAL_DUMP");
+  if (!(mods && *mods) && !(dump && *dump)) {
+    return nullptr;
+  }
+  @autoreleasepool {
+    State* state = new State;
+    NSFileManager* files = NSFileManager.defaultManager;
+    if (mods && *mods) {
+      NSString* folder = [NSString stringWithUTF8String:mods];
+      NSSet* kinds = [NSSet setWithObjects:@"png", @"jpg", @"jpeg", @"tga", @"dds", nil];
+      NSArray* paths = [[files enumeratorAtPath:folder].allObjects
+          sortedArrayUsingSelector:@selector(compare:)];
+      for (NSString* path in paths) {
+        uint64_t hash;
+        if ([kinds containsObject:path.pathExtension.lowercaseString] &&
+            HashOf(path.lastPathComponent, &hash)) {
+          Replacement& replacement = state->replacements[hash];
+          if (replacement.path.empty()) {
+            replacement.path = [folder stringByAppendingPathComponent:path].fileSystemRepresentation;
+          }
+        }
+      }
+      REXLOG_INFO("Mods: {} texture pictures of {} files", state->replacements.size(), paths.count);
+    }
+    if (dump && *dump) {
+      NSString* folder = [NSString stringWithUTF8String:dump];
+      if ([files createDirectoryAtPath:folder
+              withIntermediateDirectories:YES
+                               attributes:nil
+                                    error:nil]) {
+        state->dumpFolder = dump;
+        for (NSString* name in [files contentsOfDirectoryAtPath:folder error:nil]) {
+          uint64_t hash;
+          if (HashOf(name, &hash)) {
+            state->dumped.insert(hash);
+          }
+        }
+        REXLOG_INFO("Mods: writing the game's textures, {} already written", state->dumped.size());
+      }
+    }
+    state->device = MTLCreateSystemDefaultDevice();
+    state->loading = dispatch_queue_create(
+        "texture mods", dispatch_queue_attr_make_with_qos_class(DISPATCH_QUEUE_SERIAL,
+                                                                QOS_CLASS_USER_INITIATED, 0));
+    state->dumping = dispatch_queue_create(
+        "texture dump",
+        dispatch_queue_attr_make_with_qos_class(DISPATCH_QUEUE_SERIAL, QOS_CLASS_UTILITY, 0));
+    return state;
+  }
+}
+
+State* Current() {
+  static State* const state = Create();
+  return state;
+}
+
+bool HasMemoryFor(size_t bytes) {
+#if TARGET_OS_IPHONE
+  return os_proc_available_memory() > kFreeMemory + bytes;
+#else
+  return true;
+#endif
+}
+
+// The picture with all its mip levels, owned by the caller, or nil.
+id<MTLTexture> Load(id<MTLDevice> device, const std::string& path, bool bgra) {
+  NSData* file = [NSData dataWithContentsOfFile:[NSString stringWithUTF8String:path.c_str()]
+                                        options:NSDataReadingMappedIfSafe
+                                          error:nil];
+  if (!file.length || file.length > INT32_MAX) {
+    REXLOG_WARN("Mods: cannot read {}", path);
+    return nil;
+  }
+  const auto* bytes = static_cast<const uint8_t*>(file.bytes);
+  Picture picture;
+  int width = 0, height = 0, channels = 0;
+  if (auto dds = texture_files::DecodeDds(bytes, file.length)) {
+    picture = std::move(*dds);
+  } else if (stbi_uc* pixels = stbi_load_from_memory(bytes, int(file.length), &width, &height,
+                                                     &channels, 4)) {
+    picture.width = uint32_t(width);
+    picture.height = uint32_t(height);
+    picture.rgba.assign(pixels, pixels + size_t(width) * height * 4);
+    stbi_image_free(pixels);
+  } else {
+    REXLOG_WARN("Mods: not a picture this can use (4096x4096 at most, DDS without BC7): {}", path);
+    return nil;
+  }
+  while (!HasMemoryFor(picture.rgba.size() * 4 / 3)) {
+    if (picture.width < 256 || picture.height < 256) {
+      REXLOG_WARN("Mods: no memory left for {}", path);
+      return nil;
+    }
+    picture = texture_files::Halve(picture);
+  }
+  if (bgra) {
+    // The game's own texture has its red and blue this way round, which its views undo.
+    for (size_t i = 0; i < picture.rgba.size(); i += 4) {
+      std::swap(picture.rgba[i], picture.rgba[i + 2]);
+    }
+  }
+  MTLTextureDescriptor* descriptor = [MTLTextureDescriptor new];
+  descriptor.textureType = MTLTextureType2DArray;
+  descriptor.pixelFormat = MTLPixelFormatRGBA8Unorm;
+  descriptor.width = picture.width;
+  descriptor.height = picture.height;
+  descriptor.mipmapLevelCount =
+      32 - __builtin_clz(std::max(picture.width, picture.height));
+  descriptor.usage = MTLTextureUsageShaderRead;
+  descriptor.storageMode = MTLStorageModeShared;
+  id<MTLTexture> texture = [device newTextureWithDescriptor:descriptor];
+  [descriptor release];
+  for (NSUInteger level = 0; level < texture.mipmapLevelCount; ++level) {
+    if (level) {
+      picture = texture_files::Halve(picture);
+    }
+    [texture replaceRegion:MTLRegionMake2D(0, 0, picture.width, picture.height)
+               mipmapLevel:level
+                     slice:0
+                 withBytes:picture.rgba.data()
+               bytesPerRow:picture.width * 4
+             bytesPerImage:0];
+  }
+  return texture;
+}
+
+void StartLoading(State* state, Replacement* replacement, bool bgra) {
+  replacement->state = Replacement::State::kLoading;
+  replacement->bgra = bgra;
+  dispatch_async(state->loading, ^{
+    @autoreleasepool {
+      id<MTLTexture> texture = Load(state->device, replacement->path, replacement->bgra);
+      std::lock_guard lock(state->mutex);
+      state->finished.push_back({replacement, texture});
+      state->anyFinished.store(true, std::memory_order_release);
+    }
+  });
+}
+
+// Gives up a texture's picture. Pictures no texture uses leave memory, after the GPU is done.
+bool Drop(State* state, Used& used) {
+  Replacement* replacement = std::exchange(used.replacement, nullptr);
+  if (!replacement) {
+    return false;
+  }
+  const bool shown = replacement->texture != nil;
+  if (--replacement->users == 0 && shown) {
+    Retired retired{CACurrentMediaTime(), {replacement->texture}};
+    for (const auto& [swizzle, view] : replacement->views) {
+      retired.textures.push_back(view);
+    }
+    replacement->views.clear();
+    replacement->texture = nil;
+    replacement->state = Replacement::State::kFile;
+    state->retired.push_back(std::move(retired));
+  }
+  return shown;
+}
+
+void Dump(State* state, uint64_t hash, const GuestLevel& level) {
+  if (state->dumpBacklog.load(std::memory_order_relaxed) > kDumpBacklog ||
+      !HasMemoryFor(level.size) ||
+      !state->dumped.insert(hash).second) {
+    return;
+  }
+  state->dumpBacklog += level.size;
+  // The game may write over its memory at once.
+  auto* data = new std::vector<uint8_t>(level.data, level.data + level.size);
+  GuestLevel copy = level;
+  char name[96];
+  std::snprintf(name, sizeof(name), "/%016llx_%ux%u_%s.png", static_cast<unsigned long long>(hash),
+                level.width, level.height, texture_files::Name(level.format));
+  NSString* path = [[NSString alloc] initWithUTF8String:(state->dumpFolder + name).c_str()];
+  dispatch_async(state->dumping, ^{
+    @autoreleasepool {
+      GuestLevel owned = copy;
+      owned.data = data->data();
+      if (const auto picture = texture_files::DecodeGuest(owned)) {
+        int length = 0;
+        if (unsigned char* png = stbi_write_png_to_mem(picture->rgba.data(),
+                                                       int(picture->width * 4), int(picture->width),
+                                                       int(picture->height), 4, &length)) {
+          [[NSData dataWithBytesNoCopy:png length:NSUInteger(length) freeWhenDone:YES]
+              writeToFile:path
+               atomically:YES];
+        }
+      }
+      delete data;
+      [path release];
+      state->dumpBacklog -= owned.size;
+    }
+  });
+}
+
+}  // namespace
+
+bool Active() { return Current() != nullptr; }
+
+bool Loaded(const void* texture, uint64_t hash, const GuestLevel& level) {
+  State* state = Current();
+  const auto found = state->replacements.find(hash);
+  const bool replaced = found != state->replacements.end();
+  const bool dump = !state->dumpFolder.empty() && std::min(level.width, level.height) >= kSmallestDump;
+  if (!replaced && !dump) {
+    return LoadedOther(texture);
+  }
+  Used& used = state->used[texture];
+  if (used.hash != hash) {
+    used.hash = hash;
+    ++used.contents;
+  }
+  if (dump && used.contents <= kMostContents) {
+    Dump(state, hash, level);
+  }
+  Replacement* replacement = replaced ? &found->second : nullptr;
+  if (used.replacement == replacement) {
+    return false;
+  }
+  bool changed = Drop(state, used);
+  if (replacement) {
+    used.replacement = replacement;
+    ++replacement->users;
+    if (replacement->state == Replacement::State::kFile) {
+      StartLoading(state, replacement, level.format == texture_files::Format::kBgra8);
+    }
+    changed |= replacement->texture != nil;
+  }
+  return changed;
+}
+
+bool LoadedOther(const void* texture) {
+  State* state = Current();
+  const auto used = state->used.find(texture);
+  return used != state->used.end() && Drop(state, used->second);
+}
+
+void Destroyed(const void* texture) {
+  State* state = Current();
+  const auto used = state->used.find(texture);
+  if (used != state->used.end()) {
+    Drop(state, used->second);
+    state->used.erase(used);
+  }
+}
+
+bool Poll() {
+  State* state = Current();
+  if (!state->retired.empty() &&
+      CACurrentMediaTime() - state->retired.front().at > kKeepSeconds) {
+    for (id<MTLTexture> texture : state->retired.front().textures) {
+      [texture release];
+    }
+    state->retired.erase(state->retired.begin());
+  }
+  if (!state->anyFinished.load(std::memory_order_acquire)) {
+    return false;
+  }
+  std::vector<Finished> finished;
+  {
+    std::lock_guard lock(state->mutex);
+    finished.swap(state->finished);
+    state->anyFinished.store(false, std::memory_order_relaxed);
+  }
+  bool changed = false;
+  for (const Finished& item : finished) {
+    if (!item.texture) {
+      item.replacement->state = Replacement::State::kFailed;
+    } else if (!item.replacement->users) {
+      // The game was done with the texture first.
+      [item.texture release];
+      item.replacement->state = Replacement::State::kFile;
+    } else {
+      item.replacement->texture = item.texture;
+      item.replacement->state = Replacement::State::kReady;
+      changed = true;
+    }
+  }
+  return changed;
+}
+
+void* View(const void* texture, const uint8_t* swizzle) {
+  State* state = Current();
+  const auto used = state->used.find(texture);
+  if (used == state->used.end() || !used->second.replacement ||
+      !used->second.replacement->texture) {
+    return nullptr;
+  }
+  Replacement& replacement = *used->second.replacement;
+  uint32_t key;
+  std::memcpy(&key, swizzle, 4);
+  id<MTLTexture>& view = replacement.views[key];
+  if (!view) {
+    id<MTLTexture> whole = replacement.texture;
+    view = [whole newTextureViewWithPixelFormat:whole.pixelFormat
+                                    textureType:MTLTextureType2DArray
+                                         levels:NSMakeRange(0, whole.mipmapLevelCount)
+                                         slices:NSMakeRange(0, 1)
+                                        swizzle:MTLTextureSwizzleChannelsMake(
+                                                    MTLTextureSwizzle(swizzle[0]),
+                                                    MTLTextureSwizzle(swizzle[1]),
+                                                    MTLTextureSwizzle(swizzle[2]),
+                                                    MTLTextureSwizzle(swizzle[3]))];
+  }
+  return view;
+}
+
+}  // namespace texture_mods

@@ -1,0 +1,119 @@
+--- a/src/xenia/gpu/metal/metal_texture_cache.cc
++++ b/src/xenia/gpu/metal/metal_texture_cache.cc
+@@ -10,6 +10,8 @@
+ #include "xenia/gpu/metal/metal_texture_cache.h"
+ #include "xenia/gpu/gpu_flags.h"
+ #include "xenia/gpu/metal/metal_heap_pool.h"
++
++#include "texture_mods.h"
+ 
+ #include <algorithm>
+ #include <cfloat>
+@@ -3011,6 +3013,10 @@
+ void MetalTextureCache::RequestTextures(uint32_t used_texture_mask) {
+   SCOPE_profile_cpu_f("gpu");
+ 
++  if (texture_mods::Active() && texture_mods::Poll()) {
++    OnGatherInputsChanged();
++  }
++
+   BeginUploadCommandBufferBatch();
+ 
+   // Call base class implementation first
+@@ -4021,6 +4027,58 @@
+   return std::make_unique<MetalTexture>(*this, key, metal_texture);
+ }
+ 
++// Tells the texture mods what was loaded. True if the texture's views change.
++template <typename GuestTexture>
++static bool ShowTextureMod(const GuestTexture& texture, const Memory& memory) {
++  const auto& key = texture.key();
++  const auto& loaded = texture.loaded_guest_data[0];
++  texture_files::GuestLevel level;
++  bool known = true;
++  switch (key.format) {
++    case xenos::TextureFormat::k_DXT1:
++      level.format = texture_files::Format::kBc1;
++      break;
++    case xenos::TextureFormat::k_DXT2_3:
++      level.format = texture_files::Format::kBc2;
++      break;
++    case xenos::TextureFormat::k_DXT4_5:
++      level.format = texture_files::Format::kBc3;
++      break;
++    case xenos::TextureFormat::k_DXT5A:
++      level.format = texture_files::Format::kBc4;
++      break;
++    case xenos::TextureFormat::k_DXN:
++      level.format = texture_files::Format::kBc5;
++      break;
++    case xenos::TextureFormat::k_8:
++      level.format = texture_files::Format::kR8;
++      break;
++    case xenos::TextureFormat::k_8_8_8_8:
++      level.format = texture_files::Format::kBgra8;
++      break;
++    default:
++      known = false;
++      break;
++  }
++  // The hash is valid only for data the CPU wrote. Textures up to 16 texels
++  // high or wide are packed with their mips.
++  if (!known || !loaded.hash_valid || key.scaled_resolve ||
++      key.signed_separate ||
++      key.dimension != xenos::DataDimension::k2DOrStacked ||
++      key.GetDepthOrArraySize() != 1 ||
++      std::min(key.GetWidth(), key.GetHeight()) <= 16) {
++    return texture_mods::LoadedOther(&texture);
++  }
++  level.data = memory.TranslatePhysical<const uint8_t*>(key.base_page << 12);
++  level.size = texture.GetGuestBaseSize();
++  level.width = key.GetWidth();
++  level.height = key.GetHeight();
++  level.rowPitch = texture.guest_layout().base.row_pitch_bytes;
++  level.tiled = key.tiled;
++  level.endian = uint32_t(key.endianness);
++  return texture_mods::Loaded(&texture, loaded.hash, level);
++}
++
+ // LoadTextureDataFromResidentMemoryImpl implementation
+ bool MetalTextureCache::LoadTextureDataFromResidentMemoryImpl(Texture& texture,
+                                                               bool load_base,
+@@ -4043,6 +4101,9 @@
+   // leaves it stale. Only a base texture ever owns one.
+   if (texture.key().dimension == xenos::DataDimension::k3D) {
+     metal_texture->Invalidate3DAs2DView();
++    OnGatherInputsChanged();
++  }
++  if (load_base && texture_mods::Active() && ShowTextureMod(texture, shared_memory().memory())) {
+     OnGatherInputsChanged();
+   }
+   return true;
+@@ -4093,6 +4154,9 @@
+ }
+ 
+ MetalTextureCache::MetalTexture::~MetalTexture() {
++  if (texture_mods::Active()) {
++    texture_mods::Destroyed(static_cast<const Texture*>(this));
++  }
+   DropResolveRefreshCover(xe::global_critical_region::Acquire());
+   if (resolve_refresh_registered_) {
+     if (resolve_refresh_previous_) {
+@@ -4210,6 +4274,17 @@
+       break;
+   }
+ 
++  if (view_type == MTL::TextureType2DArray &&
++      view_format == metal_pixel_format_ && texture_mods::Active()) {
++    const MTL::TextureSwizzleChannels channels =
++        ToMetalTextureSwizzle(host_swizzle);
++    if (void* view = texture_mods::View(
++            static_cast<const Texture*>(this),
++            reinterpret_cast<const uint8_t*>(&channels))) {
++      return static_cast<MTL::Texture*>(view);
++    }
++  }
++
+   if (host_swizzle == xenos::XE_GPU_TEXTURE_SWIZZLE_RGBA) {
+     if ((!is_signed || view_format == metal_pixel_format_) &&
+         metal_texture_type_ == view_type) {

@@ -2,6 +2,7 @@
 #import "frame_capture.h"
 #import "game_settings.h"
 #import "metal_functions.h"
+#import "mods.h"
 #include "device_profile.h"
 #include "glass.h"
 #import "shader_store_sharing.h"
@@ -403,6 +404,11 @@ UIView* CreateGameSettingsPanel(BOOL beforeLaunch, BOOL showHUD,
     AddSettingRow(rows, title, GraphicsControl(option, selected, beforeLaunch));
   }
 
+  if (metal && beforeLaunch) {
+    AddSettingRow(rows, @"ใช้ไฟล์ Mods", ModsControl());
+    AddSettingRow(rows, @"ดึงพื้นผิวของเกม", TextureDumpControl());
+    [rows addArrangedSubview:ModsHelp()];
+  }
   AddSettingRow(rows, @"สร้างเชเดอร์เบื้องหลัง",
                 background_shaders::Control(wwe2k17::kBackgroundByDefault));
   if (!beforeLaunch) {

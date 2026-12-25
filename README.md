@@ -132,7 +132,7 @@ The app expects the finished `.dylib` files in `local/rexglue-source/out/ios-arm
 
 ### 3. Build the Metal driver
 
-The driver compiles the XeniOS graphics sources, unmodified except for one place in the presenter ([presenter-fxaa.patch](metal-driver/presenter-fxaa.patch)), against the stand-in headers in [metal-driver/shim](metal-driver/shim) and links XeniOS's own static libraries. Build XeniOS for iOS first, following its instructions, with Ninja in Release mode. This project was built against XeniOS commit `0761cac`. That commit is not in the public repository; the GitHub build uses `f91acfe15`.
+The driver compiles the XeniOS graphics sources, unmodified except for a few places: the presenter, for FXAA ([presenter-fxaa.patch](metal-driver/presenter-fxaa.patch)); the encoding of render passes, for timing them; and the texture cache, for mods ([texture-mods.patch](metal-driver/texture-mods.patch)), against the stand-in headers in [metal-driver/shim](metal-driver/shim) and links XeniOS's own static libraries. Build XeniOS for iOS first, following its instructions, with Ninja in Release mode. This project was built against XeniOS commit `0761cac`. That commit is not in the public repository; the GitHub build uses `f91acfe15`.
 
 ```sh
 XENIOS_SOURCE='/path/to/XeniOS' \
@@ -226,6 +226,8 @@ Tap **แก้ไข** (Edit) to drag individual controls, then **เสร็�
 **Device settings.** On its first launch the app picks the picture settings for the iPhone model ([device_profile.h](ios-app/device_profile.h)): 720p without extras on A13 and A14 (iPhone 11 and 12), 1080p on A15 to A18, the screen's resolution on A19 and later, with FXAA from A17 Pro up. Phones with 4 GB of memory also keep fewer textures loaded. **ใช้ค่าแนะนำ** in the launcher's settings brings these back. The choices are estimates: only the iPhone Duo's speed has been measured.
 
 **Fit and Fill.** The switch keeps the original aspect ratio (**พอดี**) or stretches the image to the full display (**เต็มจอ**), which is where it starts.
+
+**Texture mods.** Pictures in `Mods/textures` in the app's folder replace the game's textures ([texture_mods.mm](metal-driver/texture_mods.mm)). **ดึงพื้นผิวของเกม** in the launcher's settings writes each texture the game loads to `Mods/dump` as a PNG file whose name begins with the texture's hash. A replacement is a PNG, JPG, TGA or DDS file (not BC7) of up to 4096x4096 whose name begins with the same 16 digits. Cube maps, volumes, render targets and textures the driver converts from rarer formats are left alone. Pictures are held uncompressed, so a 2048x2048 one takes about 21 MB, and one that would leave the game short of memory is made smaller. Dumped textures are the game's own art: keep them private.
 
 **Performance HUD.** The panel shows FPS and the average frame time, the app's memory footprint and the memory iOS still lets it use, battery level, the time of day and the iOS [thermal state](https://developer.apple.com/documentation/foundation/processinfo/thermalstate-swift.enum). GPU use is in the driver's log lines, see [Performance](#performance). The gear button opens the settings panel, where the HUD can be turned off. The FPS figure covers half a second, so a single long frame shows as a brief drop to a few FPS.
 

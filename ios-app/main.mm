@@ -23,6 +23,7 @@
 #include "launcher.h"
 #include "app_log.h"
 #include "metal_functions.h"
+#include "mods.h"
 #include "reports.h"
 
 #include <SDL3/SDL_hints.h>
@@ -104,6 +105,7 @@ int main(int argc, char** argv) {
     };
     AppendGraphicsDriver(settings);
     AppendGraphicsPreferences(settings);
+    ApplyMods(documents);
     for (int i = 1; i < argc; ++i) {
       settings.emplace_back(argv[i]);
     }
