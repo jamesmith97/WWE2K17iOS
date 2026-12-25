@@ -1,4 +1,5 @@
 #import "background_shaders.h"
+#import "frame_capture.h"
 #import "game_settings.h"
 #import "metal_functions.h"
 #include "device_profile.h"
@@ -370,9 +371,8 @@ UIView* CreateGameSettingsPanel(BOOL beforeLaunch, BOOL showHUD,
 
   const bool metal = UsesMetalDriver();
   if (metal) {
-    if (beforeLaunch) {
-      [rows addArrangedSubview:RecommendedSettingsRow(close)];
-    }
+    // While playing, what has to be reached quickly comes first.
+    [rows addArrangedSubview:beforeLaunch ? RecommendedSettingsRow(close) : CreateFrameCaptureRow()];
     AddSettingRow(rows, @"ความละเอียดภาพ", PictureQualityControl());
     [rows addArrangedSubview:PictureQualityHelp()];
     AddSettingRow(rows, @"ลบรอยหยัก (FXAA)", FxaaControl());

@@ -285,6 +285,10 @@ The app also sets `--metal_prebuild_stored_pipelines=true`, an option of this pr
 
 The stored cache grows as the game is played. It lives in Application Support, because iOS empties the caches folder when it wants the space. [shader_store_seed.h](ios-app/shader_store_seed.h) adds the shaders and pipelines bundled in the app to the cache on each launch, keeping what the device recorded itself, and [tools/merge_shader_store.py](tools/merge_shader_store.py) merges recordings from several devices into one store. It takes folders or the files players send from **เชเดอร์ที่บันทึกไว้** (Recorded Shaders), recognising each file by its header and the title ID its name starts with. Imports in the app are staged and added at the next launch, because the driver appends to the store files while the game runs. The driver records pipelines per graphics API, so recordings from Vulkan or Direct3D emulators cannot be used.
 
+### Recording a frame
+
+A drawing fault cannot be explained from a screenshot. In the game's settings, **เก็บข้อมูลเฟรมภาพ** (Record a frame) saves everything the GPU was given for one frame, with the finished picture, as a zip for the share sheet ([frame_capture.mm](ios-app/frame_capture.mm)). XeniOS's trace tools can replay it on another machine. The file holds the game's textures and models, so keep it private.
+
 ### Audio
 
 The [iOS audio driver](ios-app/remoteio.mm) feeds a stereo RemoteIO device from a ring buffer kept about 32 ms full. A mixer thread at the user-interactive scheduling class asks ReXGlue for one 256-sample period every 5.33 ms, matching the Xbox audio frame interval, and makes up periods it missed after a late wake-up. The device callback only copies what is there.

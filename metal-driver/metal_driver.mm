@@ -468,6 +468,16 @@ class MetalDriver final : public rex::gpu::IXenosGraphicsDriver {
     }
   }
 
+  // Records the next frame, all that is needed to draw it again, into files in the folder.
+  bool CaptureFrame(const std::filesystem::path& folder) {
+    if (!graphics_system_) {
+      return false;
+    }
+    xe::gpu::CommandProcessor* processor = graphics_system_->command_processor();
+    processor->CallInThread([processor, folder] { processor->RequestFrameTrace(folder); });
+    return true;
+  }
+
   // UI thread. The presenter upscales with MetalFX when the output is larger than the picture.
   void SetOutput(uint32_t height, bool upscale) {
     g_output_height.store(height, std::memory_order_relaxed);
@@ -752,6 +762,13 @@ extern "C" __attribute__((visibility("default"))) bool RexMetalSetOutput(uint32_
   }
   driver->SetOutput(height, upscale);
   return true;
+}
+
+// Records one frame into the folder: a trace (.xtr) and the finished picture (.png). UI thread only.
+// False when no title is running.
+extern "C" __attribute__((visibility("default"))) bool RexMetalCaptureFrame(const char* folder) {
+  hosted::metal::MetalDriver* driver = hosted::metal::MetalDriver::Current();
+  return driver && driver->CaptureFrame(folder);
 }
 
 // Smooths the picture's edges with FXAA. Any thread.
