@@ -56,6 +56,7 @@
 
 #include "fxaa.h"
 #include "imgui_overlay.h"
+#include "pass_timing.h"
 #if TARGET_OS_IPHONE
 #include "xenia/ui/ios/game/surface_ios.h"
 #else
@@ -381,7 +382,9 @@ void OnGuestOutputRefreshed() {
   if (frame_ms > 50.0) {
     ++late_frames;
   }
-  if (++frames == kReportFrames) {
+  const bool report = ++frames == kReportFrames;
+  pass_timing::OnFrame(report);
+  if (report) {
     const double seconds = std::chrono::duration<double>(now - period_start).count();
     const uint64_t busy_ns = xe::gpu::metal::gpu_timing.busy_ns.load(std::memory_order_relaxed);
     const uint64_t wait_ticks =

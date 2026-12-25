@@ -27,6 +27,14 @@ patch -s -o $OBJ/metal_presenter.mm $XS/src/xenia/ui/metal/metal_presenter.mm $D
 PRESENTER_FLAGS=$(python3 $D/flags.py $XB xenia-ui-metal metal_presenter.mm)
 eval /usr/bin/c++ $PRESENTER_FLAGS -I$D -c $OBJ/metal_presenter.mm -o $OBJ/metal_presenter.o
 eval /usr/bin/c++ -x objective-c++ -fblocks -I$D/shim $FLAGS -I$OBJ -Wno-error -c $D/fxaa.mm -o $OBJ/fxaa.o
+# Timing of the render passes. These objects replace those recompile.py made of the same sources.
+eval /usr/bin/c++ -x objective-c++ -fblocks -I$D/shim $FLAGS -std=gnu++23 -I$SDK/include -Wno-error -c $D/pass_timing.mm -o $OBJ/pass_timing.o
+GPU_FLAGS=$(python3 $D/flags.py $XB xenia-gpu-metal metal_command_processor.cc)
+for f in command_processor:command-processor transfer_encoder:transfer-encoder; do
+  source=metal_${f%%:*}.cc
+  patch -s -o $OBJ/$source $XS/src/xenia/gpu/metal/$source $D/timing-${f##*:}.patch
+  eval /usr/bin/c++ -I$D/shim $GPU_FLAGS -I$D -c $OBJ/$source -o $OBJ/xenia-gpu-metal__$source.o
+done
 /usr/bin/c++ -dynamiclib -arch arm64 -mmacosx-version-min=15.0 -install_name @rpath/librexgpu-xenos-metal.dylib \
   -o $G/librexgpu-xenos-metal.dylib $OBJ/*.o \
   $LIB/libxenia-ui-metal.a $LIB/libxenia-ui.a $LIB/libxenia-base.a $LIB/libspirv2air.a $LIB/libairbc.a $LIB/libmtlb.a \
