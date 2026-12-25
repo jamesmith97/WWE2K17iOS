@@ -192,7 +192,7 @@ local/build-mac/wwe2k17 --app.root="$PWD/local/mac-run" \
 
 **ไฟล์เกม** (Game files) unpacks a disc again, compares every byte with what was unpacked, and deletes disc images that are no longer needed. For mods, replace files in **Game** using Files; the check lists them as changed. **อัปเดต** (Update) asks GitHub for the number of the newest build and opens its page; it cannot install it. The launcher also tells whether the app was signed with the raised memory limit.
 
-The launcher also opens **ตั้งค่า** (Settings), where every choice takes effect in the same launch, and **แจ้งบัค** (Report a bug) shares the log of the last run together with `app.log`, the app's own log: phone model, memory, chosen settings, the steps of choosing the disc, memory every 30 seconds while playing, and the call stack of a crash. Passing `--title.game_root=…` on the command line skips the launcher.
+The launcher also opens **ตั้งค่า** (Settings), where every choice takes effect in the same launch, and **แจ้งบัค** (Report a bug), which sends a note, up to three pictures and the logs straight to the developer's [server](tools/report-worker). It also opens by itself after the game closed while being played; nothing is sent until the player taps send. The logs are that of the last run and `app.log`, the app's own log: phone model, memory, chosen settings, the steps of choosing the disc, memory every 30 seconds while playing, and the call stack of a crash. Passing `--title.game_root=…` on the command line skips the launcher.
 
 On the first launch the game asks to create save data (choose **Yes**) and shows its online user agreement: open **View EULA** and **View Privacy Statement** once each, then **Agree**. Xbox Live features are not available.
 

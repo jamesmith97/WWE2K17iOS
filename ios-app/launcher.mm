@@ -19,7 +19,10 @@
 #include "game_files.h"
 #include "game_settings.h"
 #include "glass.h"
+#include "report_sheet.h"
+#include "reports.h"
 #include "shader_store_seed.h"
+#include "support_sheet.h"
 
 namespace {
 
@@ -437,7 +440,7 @@ NSURL* LatestLog() {
   [_primary addTarget:self action:@selector(primaryTapped) forControlEvents:UIControlEventTouchUpInside];
 
   _update = [self glassButton:@"อัปเดต" symbol:@"arrow.down.circle" action:@selector(updateTapped)];
-  _report = [self glassButton:@"แจ้งบัค" symbol:@"exclamationmark.bubble" action:@selector(shareLog:)];
+  _report = [self glassButton:@"แจ้งบัค" symbol:@"exclamationmark.bubble" action:@selector(reportTapped)];
   _tools = [[UIStackView alloc] initWithArrangedSubviews:@[
     [self glassButton:@"ตั้งค่า" symbol:@"slider.horizontal.3" action:@selector(openSettings)],
     [self glassButton:@"ไฟล์เกม" symbol:@"folder" action:@selector(openFiles:)],
@@ -457,9 +460,8 @@ NSURL* LatestLog() {
   UIButton* contact = [UIButton buttonWithConfiguration:[UIButtonConfiguration plainButtonConfiguration]
                                           primaryAction:nil];
   SetTitle(contact, @"ติดต่อสอบถาม · by JPCPhone", 12.5, Gold());
-  for (UIButton* button in @[support, contact]) {
-    [button addTarget:self action:@selector(openContact) forControlEvents:UIControlEventTouchUpInside];
-  }
+  [support addTarget:self action:@selector(showSupport) forControlEvents:UIControlEventTouchUpInside];
+  [contact addTarget:self action:@selector(openContact) forControlEvents:UIControlEventTouchUpInside];
   UIStackView* credit = [[UIStackView alloc] initWithArrangedSubviews:@[support, contact]];
   credit.spacing = 4;
   credit.distribution = UIStackViewDistributionFillProportionally;
@@ -962,6 +964,10 @@ NSURL* LatestLog() {
   });
 }
 
+- (void)showSupport {
+  [self presentViewController:[SupportSheet new] animated:YES completion:nil];
+}
+
 - (void)openContact {
   [self open:[NSURL URLWithString:kContact]];
 }
@@ -992,16 +998,27 @@ NSURL* LatestLog() {
   _picture.text = PictureSummary();
 }
 
-- (void)shareLog:(UIButton*)button {
-  NSMutableArray<NSURL*>* logs = [NSMutableArray arrayWithObject:AppLogFile()];
-  if (NSURL* run = LatestLog()) {
-    [logs addObject:run];
+// The app's log and the last run's.
+- (NSArray<NSURL*>*)logs {
+  NSURL* run = LatestLog();
+  return run ? @[AppLogFile(), run] : @[AppLogFile()];
+}
+
+- (void)viewDidAppear:(BOOL)animated {
+  [super viewDidAppear:animated];
+  if (TakeGameCrashed()) {
+    AppLog(@"the last run ended in the middle of the game");
+    [self reportCrash:YES];
   }
-  UIActivityViewController* sheet =
-      [[UIActivityViewController alloc] initWithActivityItems:logs applicationActivities:nil];
-  sheet.popoverPresentationController.sourceView = button;
-  sheet.popoverPresentationController.sourceRect = button.bounds;
-  [self presentViewController:sheet animated:YES completion:nil];
+}
+
+- (void)reportTapped {
+  [self reportCrash:_failed];
+}
+
+- (void)reportCrash:(BOOL)crashed {
+  [self presentViewController:[[ReportSheet alloc] initWithLogs:self.logs crashed:crashed]
+                     animated:YES completion:nil];
 }
 
 - (void)showFailure {
@@ -1009,7 +1026,7 @@ NSURL* LatestLog() {
   _finished = NO;
   self.view.userInteractionEnabled = YES;
   _status.text = @"เปิดเกมไม่สำเร็จ";
-  _detail.text = @"กดแจ้งบัคเพื่อส่ง log ให้ช่วยดูสาเหตุ";
+  _detail.text = @"กดแจ้งบัคเพื่อส่งถึงผู้พัฒนาโดยตรง";
   [self showIcon:@"xmark" color:Color(0xFF4A60)];
   [self showPrimary:@"ปิดแอป" symbol:@"xmark" enabled:YES];
   // Only the log can still be sent.

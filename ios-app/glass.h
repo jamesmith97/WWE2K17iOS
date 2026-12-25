@@ -31,3 +31,17 @@ inline UIButtonConfiguration* GlassButtonConfiguration(bool prominent) {
   return prominent ? [UIButtonConfiguration filledButtonConfiguration]
                    : [UIButtonConfiguration grayButtonConfiguration];
 }
+
+// A capsule with a title, in the launcher's red when it is the main one.
+inline UIButton* GlassCapsule(NSString* title, bool prominent, id target, SEL action) {
+  UIButtonConfiguration* configuration = GlassButtonConfiguration(prominent);
+  if (prominent) {
+    configuration.baseBackgroundColor = [UIColor colorWithRed:0.71 green:0.07 blue:0.16 alpha:1];
+  }
+  configuration.baseForegroundColor = UIColor.whiteColor;
+  configuration.cornerStyle = UIButtonConfigurationCornerStyleCapsule;
+  configuration.title = title;
+  UIButton* button = [UIButton buttonWithConfiguration:configuration primaryAction:nil];
+  [button addTarget:target action:action forControlEvents:UIControlEventTouchUpInside];
+  return button;
+}

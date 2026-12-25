@@ -23,6 +23,7 @@
 #include "launcher.h"
 #include "app_log.h"
 #include "metal_functions.h"
+#include "reports.h"
 
 #include <SDL3/SDL_hints.h>
 #include <SDL3/SDL_main.h>
@@ -134,6 +135,7 @@ int main(int argc, char** argv) {
       }
       if (game.LaunchTitle()) {
         launched = true;
+        NoteGameRunning(true);
         [launcher dismiss];
         AppLogStatus(@"the game is running");
         auto statusReport = std::chrono::steady_clock::now();
@@ -164,6 +166,7 @@ int main(int argc, char** argv) {
       }
       [overlay disconnect];
     }
+    NoteGameRunning(false);
     AppLog(launched ? @"the game ended" : @"the game did not start");
     const int status = game.Shutdown();
     if (!launched && launcher) {

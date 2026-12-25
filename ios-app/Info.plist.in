@@ -36,6 +36,8 @@ ${wwe2k17_icon_info}
     <true/>
     <key>LSSupportsOpeningDocumentsInPlace</key>
     <true/>
+    <key>NSPhotoLibraryAddUsageDescription</key>
+    <string>เพื่อบันทึกรูป QR ลงอัลบั้ม</string>
     <key>UILaunchScreen</key>
     <dict/>
     <key>UISupportedInterfaceOrientations</key>
