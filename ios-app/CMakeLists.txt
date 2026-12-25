@@ -45,7 +45,7 @@ endif ()
 
 add_executable(wwe2k17 MACOSX_BUNDLE main.mm game_overlay.mm performance_hud.mm game_settings.mm guest_hooks.mm
   launcher.mm app_log.mm device_status.mm reports.mm
-  report_sheet.mm support_sheet.mm shader_store_sharing.mm ../game_fixes.cpp)
+  report_sheet.mm support_sheet.mm memory_sheet.mm shader_store_sharing.mm ../game_fixes.cpp)
 set_target_properties(wwe2k17 PROPERTIES
   CXX_STANDARD 23 CXX_STANDARD_REQUIRED ON CXX_EXTENSIONS OFF
   MACOSX_BUNDLE_INFO_PLIST "${CMAKE_CURRENT_SOURCE_DIR}/Info.plist.in"

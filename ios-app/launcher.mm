@@ -19,6 +19,7 @@
 #include "game_files.h"
 #include "game_settings.h"
 #include "glass.h"
+#include "memory_sheet.h"
 #include "report_sheet.h"
 #include "reports.h"
 #include "shader_store_seed.h"
@@ -92,7 +93,7 @@ UIView* Chip(UILabel* label) {
   label.translatesAutoresizingMaskIntoConstraints = NO;
   [chip.contentView addSubview:label];
   [NSLayoutConstraint activateConstraints:@[
-    [chip.heightAnchor constraintEqualToConstant:28],
+    [chip.heightAnchor constraintEqualToConstant:32],
     [label.leadingAnchor constraintEqualToAnchor:chip.contentView.leadingAnchor constant:12],
     [label.trailingAnchor constraintEqualToAnchor:chip.contentView.trailingAnchor constant:-12],
     [label.centerYAnchor constraintEqualToAnchor:chip.contentView.centerYAnchor],
@@ -422,7 +423,12 @@ NSURL* LatestLog() {
   UILabel* build = Label(12, YES, Gold());
   build.text = [NSString stringWithFormat:@"BUILD %ld", long(AppBuild())];
   _memory = Label(12, YES, UIColor.whiteColor);
-  UIStackView* chips = [[UIStackView alloc] initWithArrangedSubviews:@[Chip(build), Chip(_memory), [UIView new]]];
+  UIView* memory = Chip(_memory);
+  memory.isAccessibilityElement = YES;
+  memory.accessibilityTraits = UIAccessibilityTraitButton;
+  [memory addGestureRecognizer:[[UITapGestureRecognizer alloc] initWithTarget:self
+                                                                        action:@selector(showMemory)]];
+  UIStackView* chips = [[UIStackView alloc] initWithArrangedSubviews:@[Chip(build), memory, [UIView new]]];
   chips.spacing = 8;
   UIImageView* title = [[UIImageView alloc] initWithImage:[UIImage imageNamed:@"launcher-title.png"]];
   title.contentMode = UIViewContentModeScaleAspectFit;
@@ -589,7 +595,13 @@ NSURL* LatestLog() {
   [text addAttribute:NSForegroundColorAttributeName
                value:memory.raised ? Color(0x4CD987) : Color(0xFFB347)
                range:NSMakeRange(0, 1)];
+  NSTextAttachment* more = [NSTextAttachment
+      textAttachmentWithImage:Symbol(@"info.circle", 12, Gold())];
+  [text appendAttributedString:[[NSAttributedString alloc] initWithString:@"  "]];
+  [text appendAttributedString:[NSAttributedString attributedStringWithAttachment:more]];
   _memory.attributedText = text;
+  // The chip around the label is what VoiceOver finds.
+  _memory.superview.superview.accessibilityLabel = memory.raised ? @"ปลดแรมแล้ว" : @"ยังไม่ปลดแรม";
   const size_t shaders = RecordedShaders();
   _shaders.text = shaders ? [NSString stringWithFormat:@"%zu รายการ", shaders] : @"ยังไม่มี";
   _saves.text = HasSaves() ? @"มีเซฟ" : @"ยังไม่มี";
@@ -962,6 +974,10 @@ NSURL* LatestLog() {
                                             handler:^(UIAlertAction*) { [self open:BuildPage(newest)]; }]];
     [self presentViewController:alert animated:YES completion:nil];
   });
+}
+
+- (void)showMemory {
+  [self presentViewController:[MemorySheet new] animated:YES completion:nil];
 }
 
 - (void)showSupport {

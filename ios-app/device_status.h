@@ -7,6 +7,8 @@
 struct MemoryAllowance {
   // How much memory iOS lets this app use, in bytes.
   double limit;
+  // How much of that it uses now.
+  double used;
   // Whether the app was signed with the right to use more than usual, com.apple.developer.kernel.
   // increased-memory-limit. A sideloading tool can drop it.
   bool raised;

@@ -54,8 +54,8 @@ MemoryAllowance AppMemoryAllowance() {
   mach_msg_type_number_t count = TASK_VM_INFO_COUNT;
   const bool known = task_info(mach_task_self(), TASK_VM_INFO, reinterpret_cast<task_info_t>(&info),
                                &count) == KERN_SUCCESS;
-  return {double(os_proc_available_memory()) + (known ? double(info.phys_footprint) : 0),
-          HasRaisedLimit()};
+  const double used = known ? double(info.phys_footprint) : 0;
+  return {double(os_proc_available_memory()) + used, used, HasRaisedLimit()};
 }
 
 NSInteger AppBuild() {
