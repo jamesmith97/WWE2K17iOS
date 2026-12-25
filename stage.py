@@ -25,7 +25,7 @@ def write_if_changed(path: Path, data: bytes) -> None:
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("source", type=Path, help="an ISO or a folder containing one ISO")
+    parser.add_argument("source", type=Path, help="an ISO, a folder containing one ISO, or default.xex itself")
     parser.add_argument("--work-dir", type=Path, default=PROJECT / "local")
     args = parser.parse_args()
     source = args.source
@@ -41,14 +41,20 @@ def main() -> int:
             source = images[0]
 
         manifest = json.loads((PROJECT / "disc-manifest.json").read_text(encoding="utf-8"))
-        disc = verify(source, manifest)
-        with source.open("rb") as stream:
-            image = DiscImage(stream, source.stat().st_size)
-            entry = image.find_file("default.xex")
-            executable = image.read(entry.offset, entry.length)
-        expected = manifest["discs"][str(disc)]["executables"]["default.xex"]
-        if hashlib.sha256(executable).hexdigest() != expected:
-            raise ValueError("default.xex changed after disc verification")
+        if source.suffix.lower() == ".xex":
+            executable = source.read_bytes()
+            known = {disc["executables"]["default.xex"] for disc in manifest["discs"].values()}
+            if hashlib.sha256(executable).hexdigest() not in known:
+                raise ValueError(f"{source.name} is not the default.xex of a supported disc")
+        else:
+            disc = verify(source, manifest)
+            with source.open("rb") as stream:
+                image = DiscImage(stream, source.stat().st_size)
+                entry = image.find_file("default.xex")
+                executable = image.read(entry.offset, entry.length)
+            expected = manifest["discs"][str(disc)]["executables"]["default.xex"]
+            if hashlib.sha256(executable).hexdigest() != expected:
+                raise ValueError("default.xex changed after disc verification")
 
         work_dir = args.work_dir.resolve()
         work_dir.mkdir(mode=0o700, parents=True, exist_ok=True)

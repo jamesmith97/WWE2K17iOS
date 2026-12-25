@@ -1,19 +1,17 @@
 #import "game_overlay.h"
 #import "game_settings.h"
+#import "metal_functions.h"
+#import "performance_hud.h"
+#include "touch_layout.h"
 
 #include <algorithm>
 #include <chrono>
 #include <cmath>
-#include <mach/mach.h>
-#include <sys/resource.h>
 
 #include <SDL3/SDL.h>
 #include <rex/gpu/graphics_system.h>
 #include <rex/settings_registry.h>
 
-#include <dlfcn.h>
-
-extern "C" uint64_t ReXGpuBusyNanoseconds();
 
 namespace {
 using Clock = std::chrono::steady_clock;
@@ -25,21 +23,16 @@ constexpr NSInteger kMoveStick = SDL_GAMEPAD_BUTTON_COUNT + 2;
 constexpr NSInteger kLookStick = SDL_GAMEPAD_BUTTON_COUNT + 3;
 constexpr auto kLetterboxSetting = "gpu.xenos.present_letterbox";
 
-// A function of the direct Metal driver, or null when the app runs on Vulkan. The driver is a
-// module the runtime loads, so its functions are found by name.
-template <typename Function>
-Function MetalFunction(const char* name) {
-  static void* const driver = [] {
-    NSString* path = [NSBundle.mainBundle.privateFrameworksPath
-        stringByAppendingPathComponent:@"librexgpu-xenos-metal.dylib"];
-    // Only a handle to the copy the runtime already loaded.
-    return dlopen(path.fileSystemRepresentation, RTLD_NOLOAD | RTLD_LAZY);
-  }();
-  return driver ? reinterpret_cast<Function>(dlsym(driver, name)) : nullptr;
-}
 NSString* const kFillDisplayPreference = @"FillDisplay";
-NSString* const kTouchLayoutPreference = @"TouchLayout";
-NSString* const kHideStatsPreference = @"HidePerformanceHUD";
+// Positions saved for the earlier generic layout, under "TouchLayout", do not fit this one.
+NSString* const kTouchLayoutPreference = @"TouchLayoutWrestling";
+// 0 for the controls as drawn, up to kMostTransparent, at which they can still be found.
+NSString* const kTouchTransparencyPreference = @"TouchTransparency";
+constexpr float kMostTransparent = 0.9f;
+
+CGRect ToCGRect(const touch::Rect& rect) {
+  return CGRectMake(rect.x, rect.y, rect.width, rect.height);
+}
 
 CGPoint KeepControlInside(CGPoint center, CGSize size, CGRect area) {
   const CGFloat halfWidth = std::min(size.width, CGRectGetWidth(area)) / 2;
@@ -48,47 +41,12 @@ CGPoint KeepControlInside(CGPoint center, CGSize size, CGRect area) {
       std::clamp(center.x, CGRectGetMinX(area) + halfWidth, CGRectGetMaxX(area) - halfWidth),
       std::clamp(center.y, CGRectGetMinY(area) + halfHeight, CGRectGetMaxY(area) - halfHeight));
 }
-
-double CpuSeconds() {
-  rusage usage{};
-  if (getrusage(RUSAGE_SELF, &usage) != 0) {
-    return -1.0;
-  }
-  return usage.ru_utime.tv_sec + usage.ru_stime.tv_sec +
-         (usage.ru_utime.tv_usec + usage.ru_stime.tv_usec) / 1'000'000.0;
-}
-
-double MemoryMiB() {
-  task_vm_info_data_t info{};
-  mach_msg_type_number_t count = TASK_VM_INFO_COUNT;
-  if (task_info(mach_task_self(), TASK_VM_INFO, reinterpret_cast<task_info_t>(&info), &count) !=
-          KERN_SUCCESS || count < TASK_VM_INFO_REV1_COUNT) {
-    return -1.0;
-  }
-  return static_cast<double>(info.phys_footprint) / (1024 * 1024);
-}
-
-NSString* Percentage(double value) {
-  return value < 0 ? @"—" : [NSString stringWithFormat:@"%.0f%%", std::clamp(value, 0.0, 100.0)];
-}
-
-NSString* ThermalLabel(NSProcessInfoThermalState state) {
-  switch (state) {
-    case NSProcessInfoThermalStateNominal:
-      return @"Normal";
-    case NSProcessInfoThermalStateFair:
-      return @"Warm";
-    case NSProcessInfoThermalStateSerious:
-      return @"Hot";
-    case NSProcessInfoThermalStateCritical:
-      return @"Critical";
-  }
-  return @"—";
-}
 }  // namespace
 
 @interface GameStick : UIView
 @property(nonatomic, copy) void (^movement)(CGPoint);
+// Called when a push past the rim starts or stops a run. A stick without it only moves.
+@property(nonatomic, copy) void (^running)(BOOL);
 @property(nonatomic) BOOL editingLayout;
 - (void)reset;
 @end
@@ -97,6 +55,8 @@ NSString* ThermalLabel(NSProcessInfoThermalState state) {
   __weak UITouch* _finger;
   UIView* _knob;
   CGPoint _vector;
+  touch::RunGesture _runGesture;
+  BOOL _isRunning;
 }
 
 - (instancetype)initWithFrame:(CGRect)frame {
@@ -135,7 +95,21 @@ NSString* ThermalLabel(NSProcessInfoThermalState state) {
     _vector.y /= length;
   }
   self.movement(_vector);
+  if (self.running) {
+    const CGFloat diameter = std::max<CGFloat>(1, CGRectGetWidth(self.bounds));
+    [self setIsRunning:_runGesture.Update(length * radius / diameter)];
+  }
   [self setNeedsLayout];
+}
+
+- (void)setIsRunning:(BOOL)isRunning {
+  if (_isRunning == isRunning) {
+    return;
+  }
+  _isRunning = isRunning;
+  _knob.backgroundColor = isRunning ? [UIColor.systemOrangeColor colorWithAlphaComponent:0.75]
+                                    : [UIColor colorWithWhite:1 alpha:0.27];
+  self.running(isRunning);
 }
 
 - (void)touchesBegan:(NSSet<UITouch*>*)touches withEvent:(UIEvent*)event {
@@ -165,6 +139,8 @@ NSString* ThermalLabel(NSProcessInfoThermalState state) {
   _finger = nil;
   _vector = CGPointZero;
   self.movement(_vector);
+  _runGesture.Reset();
+  [self setIsRunning:NO];
   [self setNeedsLayout];
 }
 @end
@@ -174,7 +150,7 @@ NSString* ThermalLabel(NSProcessInfoThermalState state) {
   SDL_Joystick* _stick;
   SDL_JoystickID _virtualID;
   UIView* _controls;
-  UILabel* _stats;
+  PerformanceHUD* _stats;
   UISegmentedControl* _displayMode;
   UILabel* _shaderBanner;
   Clock::time_point _lastShaderWork;
@@ -185,6 +161,9 @@ NSString* ThermalLabel(NSProcessInfoThermalState state) {
   Clock::time_point _prebuildStart;
   UIButton* _layoutButton;
   UIButton* _resetButton;
+  UIView* _transparencyPanel;
+  UISlider* _transparencySlider;
+  UILabel* _transparencyLabel;
   UIButton* _settingsButton;
   UIView* _settingsPanel;
   UIPanGestureRecognizer* _layoutDrag;
@@ -193,11 +172,11 @@ NSString* ThermalLabel(NSProcessInfoThermalState state) {
   NSMutableDictionary<NSString*, NSArray<NSNumber*>*>* _savedPositions;
   GameStick* _move;
   GameStick* _aim;
+  BOOL _leftTriggerPressed;
+  BOOL _stickRunning;
   NSMutableDictionary<NSNumber*, UIButton*>* _buttons;
   Clock::time_point _lastGamepadCheck;
   Clock::time_point _lastSample;
-  double _lastCpu;
-  uint64_t _lastGpu;
 }
 
 - (instancetype)initWithGraphics:(rex::gpu::IGraphicsSystem&)graphics {
@@ -207,14 +186,7 @@ NSString* ThermalLabel(NSProcessInfoThermalState state) {
     self.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
     self.backgroundColor = UIColor.clearColor;
 
-    _stats = [UILabel new];
-    _stats.backgroundColor = [UIColor colorWithWhite:0.045 alpha:0.60];
-    _stats.textColor = [UIColor colorWithWhite:0.98 alpha:0.96];
-    _stats.textAlignment = NSTextAlignmentCenter;
-    _stats.numberOfLines = 5;
-    _stats.font = [UIFont monospacedSystemFontOfSize:12 weight:UIFontWeightMedium];
-    _stats.layer.cornerRadius = 9;
-    _stats.clipsToBounds = YES;
+    _stats = [PerformanceHUD new];
     _stats.hidden = [NSUserDefaults.standardUserDefaults boolForKey:kHideStatsPreference];
     _shaderBanner = [UILabel new];
     _shaderBanner.backgroundColor = [UIColor colorWithWhite:0.045 alpha:0.60];
@@ -234,7 +206,7 @@ NSString* ThermalLabel(NSProcessInfoThermalState state) {
     _prebuildScreen.userInteractionEnabled = NO;
     _prebuildScreen.hidden = YES;
     _prebuildTitle = [UILabel new];
-    _prebuildTitle.text = @"Preparing shaders";
+    _prebuildTitle.text = @"กำลังเตรียมเชเดอร์";
     _prebuildTitle.textColor = [UIColor colorWithWhite:0.98 alpha:0.96];
     _prebuildTitle.textAlignment = NSTextAlignmentCenter;
     _prebuildTitle.font = [UIFont systemFontOfSize:20 weight:UIFontWeightSemibold];
@@ -252,10 +224,12 @@ NSString* ThermalLabel(NSProcessInfoThermalState state) {
     [self addSubview:_prebuildScreen];
 
     _controls = [UIView new];
+    // Each control is blended by itself; blending them as one picture costs a pass over the screen.
+    _controls.layer.allowsGroupOpacity = NO;
     [self addSubview:_controls];
 
-    _displayMode = [[UISegmentedControl alloc] initWithItems:@[@"Fit", @"Fill"]];
-    _displayMode.accessibilityLabel = @"Display mode";
+    _displayMode = [[UISegmentedControl alloc] initWithItems:@[@"พอดี", @"เต็มจอ"]];
+    _displayMode.accessibilityLabel = @"การแสดงภาพ";
     _displayMode.overrideUserInterfaceStyle = UIUserInterfaceStyleDark;
     _displayMode.backgroundColor = [UIColor colorWithWhite:0.045 alpha:0.60];
     _displayMode.selectedSegmentTintColor = [UIColor colorWithWhite:0.38 alpha:0.75];
@@ -266,35 +240,37 @@ NSString* ThermalLabel(NSProcessInfoThermalState state) {
     NSUserDefaults* preferences = NSUserDefaults.standardUserDefaults;
     _savedPositions = [[preferences dictionaryForKey:kTouchLayoutPreference] mutableCopy]
         ?: [NSMutableDictionary new];
-    if ([preferences objectForKey:kFillDisplayPreference]) {
-      [self setFillDisplay:[preferences boolForKey:kFillDisplayPreference]];
-    }
+    // The whole screen unless the player chose the original shape.
+    [self setFillDisplay:![preferences objectForKey:kFillDisplayPreference] ||
+                         [preferences boolForKey:kFillDisplayPreference]];
+    ApplyPictureQuality();
     [self updateDisplayMode];
 
     _buttons = [NSMutableDictionary new];
-    [self addButton:@"A" action:SDL_GAMEPAD_BUTTON_SOUTH color:UIColor.systemGreenColor];
-    [self addButton:@"B" action:SDL_GAMEPAD_BUTTON_EAST color:UIColor.systemRedColor];
-    [self addButton:@"X" action:SDL_GAMEPAD_BUTTON_WEST color:UIColor.systemBlueColor];
-    [self addButton:@"Y" action:SDL_GAMEPAD_BUTTON_NORTH color:UIColor.systemYellowColor];
-    [self addButton:@"↑" action:SDL_GAMEPAD_BUTTON_DPAD_UP color:nil];
-    [self addButton:@"↓" action:SDL_GAMEPAD_BUTTON_DPAD_DOWN color:nil];
-    [self addButton:@"←" action:SDL_GAMEPAD_BUTTON_DPAD_LEFT color:nil];
-    [self addButton:@"→" action:SDL_GAMEPAD_BUTTON_DPAD_RIGHT color:nil];
-    [self addButton:@"LB" action:SDL_GAMEPAD_BUTTON_LEFT_SHOULDER color:nil];
-    [self addButton:@"RB" action:SDL_GAMEPAD_BUTTON_RIGHT_SHOULDER color:nil];
-    [self addButton:@"LT" action:kLeftTrigger color:nil];
-    [self addButton:@"RT" action:kRightTrigger color:nil];
-    [self addButton:@"L3" action:SDL_GAMEPAD_BUTTON_LEFT_STICK color:nil];
-    [self addButton:@"R3" action:SDL_GAMEPAD_BUTTON_RIGHT_STICK color:nil];
-    [self addButton:@"View" action:SDL_GAMEPAD_BUTTON_BACK color:nil];
-    [self addButton:@"Menu" action:SDL_GAMEPAD_BUTTON_START color:nil];
+    [self addButton:@"A" name:@"จับทุ่ม" alternate:nil action:SDL_GAMEPAD_BUTTON_SOUTH color:UIColor.systemGreenColor];
+    [self addButton:@"B" name:@"เหวี่ยง" alternate:@"กดนับ" action:SDL_GAMEPAD_BUTTON_EAST color:UIColor.systemRedColor];
+    [self addButton:@"X" name:@"โจมตี" alternate:nil action:SDL_GAMEPAD_BUTTON_WEST color:UIColor.systemBlueColor];
+    [self addButton:@"Y" name:@"ไม้ตาย" alternate:nil action:SDL_GAMEPAD_BUTTON_NORTH color:UIColor.systemYellowColor];
+    // The arrows taunt.
+    [self addButton:nil name:@"↑" alternate:nil action:SDL_GAMEPAD_BUTTON_DPAD_UP color:nil];
+    [self addButton:nil name:@"↓" alternate:nil action:SDL_GAMEPAD_BUTTON_DPAD_DOWN color:nil];
+    [self addButton:nil name:@"←" alternate:nil action:SDL_GAMEPAD_BUTTON_DPAD_LEFT color:nil];
+    [self addButton:nil name:@"→" alternate:nil action:SDL_GAMEPAD_BUTTON_DPAD_RIGHT color:nil];
+    [self addButton:@"LB" name:@"เข้า-ออกเวที" alternate:@"หยิบของ" action:SDL_GAMEPAD_BUTTON_LEFT_SHOULDER color:UIColor.systemBlueColor];
+    [self addButton:@"RB" name:@"เล็งจุด" alternate:nil action:SDL_GAMEPAD_BUTTON_RIGHT_SHOULDER color:UIColor.systemGreenColor];
+    [self addButton:@"LT" name:@"วิ่ง" alternate:nil action:kLeftTrigger color:UIColor.systemBlueColor];
+    [self addButton:@"RT" name:@"สวนกลับ" alternate:nil action:kRightTrigger color:UIColor.systemGreenColor];
+    [self addButton:@"L3" name:@"สลับเป้า" alternate:nil action:SDL_GAMEPAD_BUTTON_LEFT_STICK color:nil];
+    [self addButton:@"R3" name:@"กดสติ๊ก" alternate:nil action:SDL_GAMEPAD_BUTTON_RIGHT_STICK color:nil];
+    [self addButton:nil name:@"กลับ" alternate:nil action:SDL_GAMEPAD_BUTTON_BACK color:nil];
+    [self addButton:nil name:@"เริ่ม" alternate:@"หยุดเกม" action:SDL_GAMEPAD_BUTTON_START color:nil];
 
     _move = [GameStick new];
     _aim = [GameStick new];
     _move.tag = kMoveStick;
     _aim.tag = kLookStick;
-    _move.accessibilityLabel = @"Move";
-    _aim.accessibilityLabel = @"Look";
+    _move.accessibilityLabel = @"เดิน";
+    _aim.accessibilityLabel = @"เปลี่ยนท่าจับ";
     [_controls addSubview:_move];
     [_controls addSubview:_aim];
     _layoutDrag = [[UIPanGestureRecognizer alloc] initWithTarget:self action:@selector(dragControl:)];
@@ -302,32 +278,58 @@ NSString* ThermalLabel(NSProcessInfoThermalState state) {
     _layoutDrag.enabled = NO;
     [_controls addGestureRecognizer:_layoutDrag];
 
-    _layoutButton = [self toolbarButton:@"Layout" action:@selector(toggleLayoutEditor)];
-    _resetButton = [self toolbarButton:@"Reset" action:@selector(resetLayout)];
+    _layoutButton = [self toolbarButton:@"แก้ไข" action:@selector(toggleLayoutEditor)];
+    _resetButton = [self toolbarButton:@"รีเซ็ต" action:@selector(resetLayout)];
     _resetButton.hidden = YES;
+    [self addTransparencyPanel];
+    [self showTransparency:[preferences floatForKey:kTouchTransparencyPreference]];
     _settingsButton = [self toolbarButton:nil action:@selector(openSettings)];
-    _settingsButton.accessibilityLabel = @"Settings";
+    _settingsButton.accessibilityLabel = @"ตั้งค่า";
     _settingsButton.tintColor = UIColor.whiteColor;
     [_settingsButton setImage:[UIImage systemImageNamed:@"gearshape"] forState:UIControlStateNormal];
     _move.movement = ^(CGPoint value) { [weakOverlay moveStick:SDL_GAMEPAD_AXIS_LEFTX to:value]; };
+    _move.running = ^(BOOL running) { [weakOverlay setStickRunning:running]; };
     _aim.movement = ^(CGPoint value) { [weakOverlay moveStick:SDL_GAMEPAD_AXIS_RIGHTX to:value]; };
     [[NSNotificationCenter defaultCenter] addObserver:self selector:@selector(clearControls)
                                                 name:UIApplicationWillResignActiveNotification object:nil];
-    _lastCpu = -1.0;
     [self refresh];
   }
   return self;
 }
 
-- (void)addButton:(NSString*)title action:(NSInteger)action color:(UIColor*)color {
+// `title` is the letter the game's own prompts show, `name` what the button does in a match
+// and `alternate` what else it does, in another situation.
+- (void)addButton:(NSString*)title
+             name:(NSString*)name
+        alternate:(NSString*)alternate
+           action:(NSInteger)action
+            color:(UIColor*)color {
   UIButton* button = [UIButton buttonWithType:UIButtonTypeCustom];
   button.tag = action;
-  button.accessibilityLabel = title;
-  [button setTitle:title forState:UIControlStateNormal];
-  [button setTitleColor:color ?: UIColor.whiteColor forState:UIControlStateNormal];
-  button.titleLabel.font = [UIFont systemFontOfSize:15 weight:UIFontWeightSemibold];
+  NSMutableAttributedString* label = [NSMutableAttributedString new];
+  void (^addLine)(NSString*, CGFloat, UIFontWeight, UIColor*) =
+      ^(NSString* text, CGFloat size, UIFontWeight weight, UIColor* textColor) {
+        [label appendAttributedString:[[NSAttributedString alloc]
+            initWithString:label.length ? [@"\n" stringByAppendingString:text] : text
+                attributes:@{
+                  NSFontAttributeName : [UIFont systemFontOfSize:size weight:weight],
+                  NSForegroundColorAttributeName : textColor,
+                }]];
+      };
+  UIColor* accent = color ?: UIColor.whiteColor;
+  if (title) {
+    addLine(title, 10, UIFontWeightSemibold, accent);
+  }
+  addLine(name, title ? 12 : 15, UIFontWeightBold, UIColor.whiteColor);
+  if (alternate) {
+    addLine(alternate, 8, UIFontWeightMedium, [UIColor colorWithWhite:1 alpha:0.8]);
+  }
+  button.accessibilityLabel = [label.string stringByReplacingOccurrencesOfString:@"\n" withString:@", "];
+  [button setAttributedTitle:label forState:UIControlStateNormal];
+  button.titleLabel.numberOfLines = 0;
+  button.titleLabel.textAlignment = NSTextAlignmentCenter;
   button.backgroundColor = [UIColor colorWithWhite:0.06 alpha:0.42];
-  button.layer.borderColor = [UIColor colorWithWhite:1 alpha:0.20].CGColor;
+  button.layer.borderColor = [accent colorWithAlphaComponent:color ? 0.55 : 0.25].CGColor;
   button.layer.borderWidth = 1;
   button.clipsToBounds = YES;
   [button addTarget:self action:@selector(pressed:) forControlEvents:UIControlEventTouchDown];
@@ -351,6 +353,40 @@ NSString* ThermalLabel(NSProcessInfoThermalState state) {
   return button;
 }
 
+- (void)addTransparencyPanel {
+  _transparencyPanel = [UIView new];
+  _transparencyPanel.backgroundColor = [UIColor colorWithWhite:0.045 alpha:0.60];
+  _transparencyPanel.layer.cornerRadius = 9;
+  _transparencyPanel.hidden = YES;
+  _transparencyLabel = [UILabel new];
+  _transparencyLabel.textColor = UIColor.whiteColor;
+  _transparencyLabel.font = [UIFont monospacedDigitSystemFontOfSize:13 weight:UIFontWeightSemibold];
+  _transparencyLabel.isAccessibilityElement = NO;
+  _transparencySlider = [UISlider new];
+  _transparencySlider.maximumValue = kMostTransparent;
+  _transparencySlider.minimumTrackTintColor = UIColor.whiteColor;
+  _transparencySlider.maximumTrackTintColor = [UIColor colorWithWhite:1 alpha:0.30];
+  _transparencySlider.accessibilityLabel = @"ความโปร่งใสของปุ่ม";
+  [_transparencySlider addTarget:self action:@selector(changeTransparency:)
+                forControlEvents:UIControlEventValueChanged];
+  [_transparencyPanel addSubview:_transparencyLabel];
+  [_transparencyPanel addSubview:_transparencySlider];
+  [self addSubview:_transparencyPanel];
+}
+
+- (void)showTransparency:(float)transparency {
+  transparency = std::isfinite(transparency) ? std::clamp(transparency, 0.0f, kMostTransparent) : 0;
+  _controls.alpha = 1 - transparency;
+  _transparencySlider.value = transparency;
+  _transparencyLabel.text =
+      [NSString stringWithFormat:@"โปร่งใส %ld%%", std::lround(transparency * 100)];
+}
+
+- (void)changeTransparency:(UISlider*)slider {
+  [self showTransparency:slider.value];
+  [NSUserDefaults.standardUserDefaults setFloat:slider.value forKey:kTouchTransparencyPreference];
+}
+
 - (void)openSettings {
   if (_settingsPanel) {
     return;
@@ -359,7 +395,7 @@ NSString* ThermalLabel(NSProcessInfoThermalState state) {
   SDL_UpdateJoysticks();
   _controls.hidden = YES;
   __weak GameOverlay* weakOverlay = self;
-  _settingsPanel = CreateGameSettingsPanel(!_stats.hidden, ^(BOOL visible) {
+  _settingsPanel = CreateGameSettingsPanel(NO, !_stats.hidden, ^(BOOL visible) {
     GameOverlay* overlay = weakOverlay;
     if (overlay) {
       overlay->_stats.hidden = !visible;
@@ -389,21 +425,11 @@ NSString* ThermalLabel(NSProcessInfoThermalState state) {
   [super layoutSubviews];
   _controls.frame = self.bounds;
   const CGRect safe = UIEdgeInsetsInsetRect(self.bounds, self.safeAreaInsets);
-  const CGFloat edge = std::clamp(CGRectGetWidth(safe) * 0.045, 20.0, 42.0);
-  const CGFloat bottomInset = std::clamp(CGRectGetHeight(safe) * 0.05, 17.0, 35.0);
-  const CGFloat left = CGRectGetMinX(safe) + edge;
-  const CGFloat right = CGRectGetMaxX(safe) - edge;
   const CGFloat top = CGRectGetMinY(safe) + 8;
-  const CGFloat bottom = CGRectGetMaxY(safe) - bottomInset;
-  const CGFloat center = CGRectGetMidX(safe);
-  const CGFloat scale = std::clamp(CGRectGetHeight(safe) / 380.0, 0.82, 1.13);
-  const CGFloat stickSize = 106 * scale;
-  const CGFloat key = std::max(44.0, 46 * scale);
-  const CGFloat step = key + 5;
-  const CGFloat gap = 12 * scale;
   const CGFloat toolbarRight = CGRectGetMaxX(safe) - 8;
   const CGFloat displayX = toolbarRight - 112;
-  _stats.frame = CGRectMake(CGRectGetMinX(safe) + 8, top, 114, 88);
+  _stats.frame = CGRectMake(CGRectGetMinX(safe) + 8, top, PerformanceHUD.size.width,
+                            PerformanceHUD.size.height);
   _shaderBanner.frame = CGRectMake(CGRectGetMidX(safe) - 100, top, 200, 26);
   _prebuildScreen.frame = self.bounds;
   const CGFloat middle = CGRectGetMidY(self.bounds);
@@ -415,39 +441,42 @@ NSString* ThermalLabel(NSProcessInfoThermalState state) {
   _settingsButton.frame = CGRectMake(displayX - 52, top, 44, 44);
   _layoutButton.frame = CGRectMake(_editingLayout ? toolbarRight - 72 : displayX - 132, top, 72, 44);
   _resetButton.frame = CGRectMake(CGRectGetMinX(_layoutButton.frame) - 80, top, 72, 44);
-  _move.frame = CGRectMake(left, bottom - stickSize, stickSize, stickSize);
-  _aim.frame = CGRectMake(right - stickSize, bottom - stickSize, stickSize, stickSize);
+  const CGFloat panelRight = CGRectGetMinX(_resetButton.frame) - 8;
+  const CGFloat panelWidth = std::min<CGFloat>(320, panelRight - CGRectGetMaxX(_stats.frame) - 8);
+  _transparencyPanel.frame = CGRectMake(panelRight - panelWidth, top, panelWidth, 44);
+  _transparencyLabel.frame = CGRectMake(12, 0, 92, 44);
+  _transparencySlider.frame = CGRectMake(112, 0, std::max<CGFloat>(0, panelWidth - 126), 44);
 
-  void (^place)(NSInteger, CGFloat, CGFloat, CGFloat, CGFloat) =
-      ^(NSInteger action, CGFloat x, CGFloat y, CGFloat width, CGFloat height) {
-        UIButton* b = self->_buttons[@(action)];
-        b.frame = CGRectMake(x - width / 2, y - height / 2, width, height);
-        b.layer.cornerRadius = height * 0.5;
-      };
-  const CGFloat buttonY = bottom - stickSize - step - key / 2 - gap;
-  const CGFloat dpadX = left + step + key / 2;
-  place(SDL_GAMEPAD_BUTTON_DPAD_UP, dpadX, buttonY - step, key, key);
-  place(SDL_GAMEPAD_BUTTON_DPAD_DOWN, dpadX, buttonY + step, key, key);
-  place(SDL_GAMEPAD_BUTTON_DPAD_LEFT, dpadX - step, buttonY, key, key);
-  place(SDL_GAMEPAD_BUTTON_DPAD_RIGHT, dpadX + step, buttonY, key, key);
-
-  const CGFloat actionX = right - step - key / 2;
-  place(SDL_GAMEPAD_BUTTON_NORTH, actionX, buttonY - step, key, key);
-  place(SDL_GAMEPAD_BUTTON_SOUTH, actionX, buttonY + step, key, key);
-  place(SDL_GAMEPAD_BUTTON_WEST, actionX - step, buttonY, key, key);
-  place(SDL_GAMEPAD_BUTTON_EAST, actionX + step, buttonY, key, key);
-  place(SDL_GAMEPAD_BUTTON_LEFT_STICK, left + stickSize + gap + key / 2, bottom - key / 2, key, key);
-  place(SDL_GAMEPAD_BUTTON_RIGHT_STICK, right - stickSize - gap - key / 2, bottom - key / 2, key, key);
-
-  const CGFloat shoulderWidth = 54 * scale;
-  const CGFloat shoulderOffset = step + key / 2 + gap + shoulderWidth / 2;
-  const CGFloat shoulderRow = (key + 5) / 2;
-  place(kLeftTrigger, dpadX + shoulderOffset, buttonY - shoulderRow, shoulderWidth, key);
-  place(SDL_GAMEPAD_BUTTON_LEFT_SHOULDER, dpadX + shoulderOffset, buttonY + shoulderRow, shoulderWidth, key);
-  place(kRightTrigger, actionX - shoulderOffset, buttonY - shoulderRow, shoulderWidth, key);
-  place(SDL_GAMEPAD_BUTTON_RIGHT_SHOULDER, actionX - shoulderOffset, buttonY + shoulderRow, shoulderWidth, key);
-  place(SDL_GAMEPAD_BUTTON_BACK, center - 35, bottom - 22, 62, 44);
-  place(SDL_GAMEPAD_BUTTON_START, center + 35, bottom - 22, 62, 44);
+  const touch::Layout layout = touch::DefaultLayout(
+      {CGRectGetMinX(safe), CGRectGetMinY(safe), CGRectGetWidth(safe), CGRectGetHeight(safe)});
+  _move.frame = ToCGRect(layout.move);
+  _aim.frame = ToCGRect(layout.look);
+  const struct {
+    NSInteger action;
+    touch::Rect rect;
+  } places[] = {
+      {SDL_GAMEPAD_BUTTON_SOUTH, layout.a},
+      {SDL_GAMEPAD_BUTTON_EAST, layout.b},
+      {SDL_GAMEPAD_BUTTON_WEST, layout.x},
+      {SDL_GAMEPAD_BUTTON_NORTH, layout.y},
+      {SDL_GAMEPAD_BUTTON_DPAD_UP, layout.up},
+      {SDL_GAMEPAD_BUTTON_DPAD_DOWN, layout.down},
+      {SDL_GAMEPAD_BUTTON_DPAD_LEFT, layout.left},
+      {SDL_GAMEPAD_BUTTON_DPAD_RIGHT, layout.right},
+      {SDL_GAMEPAD_BUTTON_LEFT_SHOULDER, layout.lb},
+      {SDL_GAMEPAD_BUTTON_RIGHT_SHOULDER, layout.rb},
+      {kLeftTrigger, layout.lt},
+      {kRightTrigger, layout.rt},
+      {SDL_GAMEPAD_BUTTON_LEFT_STICK, layout.l3},
+      {SDL_GAMEPAD_BUTTON_RIGHT_STICK, layout.r3},
+      {SDL_GAMEPAD_BUTTON_BACK, layout.view},
+      {SDL_GAMEPAD_BUTTON_START, layout.menu},
+  };
+  for (const auto& place : places) {
+    UIButton* button = _buttons[@(place.action)];
+    button.frame = ToCGRect(place.rect);
+    button.layer.cornerRadius = place.rect.height / 2;
+  }
 
   const CGRect area = [self controlLayoutArea];
   if (CGRectIsEmpty(area)) {
@@ -489,8 +518,9 @@ NSString* ThermalLabel(NSProcessInfoThermalState state) {
   for (UIView* control in _controls.subviews) {
     control.layer.borderWidth = editing ? 2 : 1;
   }
-  [_layoutButton setTitle:editing ? @"Done" : @"Layout" forState:UIControlStateNormal];
+  [_layoutButton setTitle:editing ? @"เสร็จ" : @"แก้ไข" forState:UIControlStateNormal];
   _resetButton.hidden = !editing;
+  _transparencyPanel.hidden = !editing;
   _displayMode.hidden = editing;
   _settingsButton.hidden = editing;
   [self setNeedsLayout];
@@ -503,6 +533,8 @@ NSString* ThermalLabel(NSProcessInfoThermalState state) {
 - (void)resetLayout {
   [_savedPositions removeAllObjects];
   [NSUserDefaults.standardUserDefaults removeObjectForKey:kTouchLayoutPreference];
+  [NSUserDefaults.standardUserDefaults removeObjectForKey:kTouchTransparencyPreference];
+  [self showTransparency:0];
   [self setNeedsLayout];
 }
 
@@ -577,9 +609,9 @@ NSString* ThermalLabel(NSProcessInfoThermalState state) {
   const double seconds = std::chrono::duration<double>(now - _prebuildStart).count();
   _prebuildBar.progress = total ? float(double(done) / double(total)) : 0;
   _prebuildDetail.text =
-      total ? [NSString stringWithFormat:@"%llu of %llu · %.0f s\nOnly the first launch takes long",
+      total ? [NSString stringWithFormat:@"%llu จาก %llu · %.0f วินาที\nนานเฉพาะการเปิดครั้งแรก",
                                          done, total, seconds]
-            : [NSString stringWithFormat:@"Reading the shader store · %.0f s", seconds];
+            : [NSString stringWithFormat:@"กำลังอ่านคลังเชเดอร์ · %.0f วินาที", seconds];
   return YES;
 }
 
@@ -590,7 +622,7 @@ NSString* ThermalLabel(NSProcessInfoThermalState state) {
   const uint64_t waiting = backlog ? backlog() : 0;
   if (waiting) {
     _lastShaderWork = now;
-    _shaderBanner.text = [NSString stringWithFormat:@"Building shaders · %llu", waiting];
+    _shaderBanner.text = [NSString stringWithFormat:@"กำลังสร้างเชเดอร์ · %llu", waiting];
     _shaderBanner.hidden = NO;
   } else if (!_shaderBanner.hidden && now - _lastShaderWork > 700ms) {
     _shaderBanner.hidden = YES;
@@ -624,13 +656,31 @@ NSString* ThermalLabel(NSProcessInfoThermalState state) {
   SDL_SetJoystickVirtualAxis(_stick, axis + 1, static_cast<Sint16>(value.y * SDL_JOYSTICK_AXIS_MAX));
 }
 
+- (void)setStickRunning:(BOOL)running {
+  _stickRunning = running;
+  [self updateLeftTrigger];
+}
+
+// LT is held by its own button, by the run gesture, or by both.
+- (void)updateLeftTrigger {
+  if (_stick) {
+    SDL_SetJoystickVirtualAxis(_stick, SDL_GAMEPAD_AXIS_LEFT_TRIGGER,
+        _leftTriggerPressed || _stickRunning ? SDL_JOYSTICK_AXIS_MAX : SDL_JOYSTICK_AXIS_MIN);
+  }
+}
+
 - (void)setAction:(NSInteger)action pressed:(BOOL)pressed {
+  if (action == kLeftTrigger) {
+    _leftTriggerPressed = pressed;
+    [self updateLeftTrigger];
+    return;
+  }
   if (!_stick) {
     return;
   }
-  if (action == kLeftTrigger || action == kRightTrigger) {
-    const auto axis = action == kLeftTrigger ? SDL_GAMEPAD_AXIS_LEFT_TRIGGER : SDL_GAMEPAD_AXIS_RIGHT_TRIGGER;
-    SDL_SetJoystickVirtualAxis(_stick, axis, pressed ? SDL_JOYSTICK_AXIS_MAX : SDL_JOYSTICK_AXIS_MIN);
+  if (action == kRightTrigger) {
+    SDL_SetJoystickVirtualAxis(_stick, SDL_GAMEPAD_AXIS_RIGHT_TRIGGER,
+        pressed ? SDL_JOYSTICK_AXIS_MAX : SDL_JOYSTICK_AXIS_MIN);
   } else {
     SDL_SetJoystickVirtualButton(_stick, static_cast<int>(action), pressed);
   }
@@ -732,22 +782,8 @@ NSString* ThermalLabel(NSProcessInfoThermalState state) {
   if (now - _lastSample < 500ms) {
     return;
   }
-  const double cpu = CpuSeconds();
-  const auto metalBusy = MetalFunction<uint64_t (*)()>("RexMetalGpuBusyNanoseconds");
-  const uint64_t gpu = metalBusy ? metalBusy() : ReXGpuBusyNanoseconds();
-  const double seconds = std::chrono::duration<double>(now - _lastSample).count();
-  NSProcessInfo* process = NSProcessInfo.processInfo;
-  const auto cores = std::max<NSUInteger>(1, process.activeProcessorCount);
-  const double cpuPercent = _lastCpu < 0 || cpu < _lastCpu ? -1 : (cpu - _lastCpu) * 100 / (seconds * cores);
-  const double gpuPercent = _lastGpu == 0 || gpu < _lastGpu ? -1 : (gpu - _lastGpu) / (seconds * 1e7);
-  const double memory = MemoryMiB();
-  const auto frame = _graphics->GetFrameStats();
-  NSString* ram = memory < 0 ? @"—" : [NSString stringWithFormat:@"%.2f GB", memory / 1024];
-  _stats.text = [NSString stringWithFormat:@"FPS %5.1f\nCPU %@\nGPU %@\nRAM %@\nHEAT %@", frame.fps,
-                  Percentage(cpuPercent), Percentage(gpuPercent), ram, ThermalLabel(process.thermalState)];
+  [_stats updateWithFPS:_graphics->GetFrameStats().fps];
   _lastSample = now;
-  _lastCpu = cpu;
-  _lastGpu = gpu;
 }
 
 - (void)disconnect {

@@ -1,12 +1,20 @@
 #import "background_shaders.h"
+#import "frame_capture.h"
 #import "game_settings.h"
+#import "metal_functions.h"
+#include "device_profile.h"
+#include "glass.h"
 #import "shader_store_sharing.h"
 
 #include "../renderer_options.h"
 
 #include <algorithm>
+#include <cstdlib>
 #include <span>
+#include <string>
 #include <string_view>
+
+#include <sys/utsname.h>
 
 #include <rex/chrono.h>
 #include <rex/settings_registry.h>
@@ -23,30 +31,39 @@ struct GraphicsOption {
   const char* pairedSetting;
   std::span<const Choice> choices;
   bool restart;
+  // The value in effect when nothing is saved, for options the launcher offers.
+  const char* initial = nullptr;
+  // Whether the option does anything with the Metal driver, which reads few of these settings.
+  bool metal = false;
 };
 
 constexpr Choice kResolution[] = {{"1×", "1"}, {"2×", "2"}};
-constexpr Choice kAntialiasing[] = {{"Off", "none"}, {"FXAA", "fxaa"}};
-constexpr Choice kFrameRate[] = {{"Unlimited", "0"}, {"30 FPS", "30"}, {"60 FPS", "60"}};
-constexpr Choice kReadback[] = {{"Off", "none"}, {"Fast", "fast"}, {"Full", "full"}};
-constexpr Choice kTextureCompatibility[] = {{"Off", "false"}, {"On", "true"}};
-constexpr Choice kTextureFiltering[] = {{"Game", "-1"}, {"Off", "0"}, {"2×", "2"}, {"4×", "3"}};
-constexpr Choice kCommandBatching[] = {{"Off", "true"}, {"On", "false"}};
-constexpr Choice kDisplayDensity[] = {{"Reduced", "false"}, {"Native", "true"}};
-constexpr Choice kGammaTarget[] = {{"sRGB", "false"}, {"16-bit", "true"}};
+constexpr Choice kAntialiasing[] = {{"ปิด", "none"}, {"FXAA", "fxaa"}};
+constexpr Choice kFrameRate[] = {{"ไม่จำกัด", "0"}, {"30 FPS", "30"}, {"60 FPS", "60"}};
+constexpr Choice kReadback[] = {{"ปิด", "none"}, {"เร็ว", "fast"}, {"เต็ม", "full"}};
+constexpr Choice kTextureCompatibility[] = {{"ปิด", "false"}, {"เปิด", "true"}};
+constexpr Choice kTextureFiltering[] = {{"ตามเกม", "-1"}, {"ปิด", "0"}, {"2×", "2"}, {"4×", "3"}};
+constexpr Choice kCommandBatching[] = {{"ปิด", "true"}, {"เปิด", "false"}};
+constexpr Choice kDisplayDensity[] = {{"ลดลง", "false"}, {"เต็ม", "true"}};
+constexpr Choice kGammaTarget[] = {{"sRGB", "false"}, {"16 บิต", "true"}};
 constexpr GraphicsOption kGraphicsOptions[] = {
-    {"Frame Rate Limit", "gpu.frame_limit", nullptr, kFrameRate, false},
-    {"GPU Readback", "gpu.xenos.readback_resolve", nullptr, kReadback, false},
-    {"Texture Fetch Compatibility", "gpu.xenos.allow_invalid_fetch_constants", nullptr,
+    {"จำกัดเฟรมเรต", "gpu.frame_limit", nullptr, kFrameRate, false, "0", true},
+    {"อ่านข้อมูลกลับจาก GPU", "gpu.xenos.readback_resolve", nullptr, kReadback, false},
+    {"โหมดเข้ากันได้ของเท็กซ์เจอร์", "gpu.xenos.allow_invalid_fetch_constants", nullptr,
      kTextureCompatibility, false},
-    {"Anisotropic Filtering", "gpu.anisotropic_override", nullptr, kTextureFiltering, false},
-    {"GPU Command Batching", "gpu.vulkan.submit_on_primary_buffer_end", nullptr, kCommandBatching, false},
-    {"Display Output (Next Launch)", "ui.sdl.high_pixel_density", nullptr, kDisplayDensity, true},
-    {"Gamma Target (Next Launch)", "gpu.xenos.gamma_render_target_as_unorm16", nullptr, kGammaTarget, true},
-    {"Render Resolution (Next Launch)", "gpu.resolution_scale_x", "gpu.resolution_scale_y",
-     kResolution, true},
-    {"Antialiasing (Next Launch)", "gpu.xenos.swap_post_effect", nullptr, kAntialiasing, true},
+    {"ความคมชัดพื้นผิว (Anisotropic)", "gpu.anisotropic_override", nullptr, kTextureFiltering, true,
+     "3", true},
+    {"รวมชุดคำสั่ง GPU", "gpu.vulkan.submit_on_primary_buffer_end", nullptr, kCommandBatching, false},
+    {"ความละเอียดจอ", "ui.sdl.high_pixel_density", nullptr, kDisplayDensity, true, "false"},
+    {"รูปแบบแกมมา", "gpu.xenos.gamma_render_target_as_unorm16", nullptr, kGammaTarget, true},
+    {"ความละเอียดภาพเกม", "gpu.resolution_scale_x", "gpu.resolution_scale_y",
+     kResolution, true, "1"},
+    {"ลบรอยหยัก", "gpu.xenos.swap_post_effect", nullptr, kAntialiasing, true, "none"},
 };
+
+constexpr size_t kTextureFilteringOption = 3;
+static_assert(std::string_view(kGraphicsOptions[kTextureFilteringOption].setting) ==
+              "gpu.anisotropic_override");
 
 NSString* SettingKey(const GraphicsOption& option) {
   return [@"ReXGlue." stringByAppendingString:[NSString stringWithUTF8String:option.setting]];
@@ -64,7 +81,159 @@ const Choice* SavedChoice(const GraphicsOption& option) {
 }
 }  // namespace
 
+namespace {
+// The game always draws at 720p. The larger outputs are made from that picture with MetalFX.
+constexpr NSInteger kPictureQualities = 3;
+NSString* const kPictureQualityPreference = @"PictureQuality";
+
+NSInteger PictureQuality() {
+  const NSInteger saved = [NSUserDefaults.standardUserDefaults integerForKey:kPictureQualityPreference];
+  return std::clamp<NSInteger>(saved, 0, kPictureQualities - 1);
+}
+
+UISegmentedControl* PictureQualityControl() {
+  UISegmentedControl* control = [[UISegmentedControl alloc]
+      initWithItems:@[@"720p ดั้งเดิม", @"720p → 1080p", @"720p → เต็มจอ"]];
+  control.selectedSegmentIndex = PictureQuality();
+  [control addAction:[UIAction actionWithHandler:^(UIAction* action) {
+    [NSUserDefaults.standardUserDefaults
+        setInteger:((UISegmentedControl*)action.sender).selectedSegmentIndex
+            forKey:kPictureQualityPreference];
+    ApplyPictureQuality();
+  }] forControlEvents:UIControlEventValueChanged];
+  return control;
+}
+
+NSString* const kFxaaPreference = @"FXAA";
+
+UISwitch* FxaaControl() {
+  UISwitch* control = [UISwitch new];
+  control.on = [NSUserDefaults.standardUserDefaults boolForKey:kFxaaPreference];
+  [control addAction:[UIAction actionWithHandler:^(UIAction* action) {
+    [NSUserDefaults.standardUserDefaults setBool:((UISwitch*)action.sender).isOn
+                                          forKey:kFxaaPreference];
+    ApplyPictureQuality();
+  }] forControlEvents:UIControlEventValueChanged];
+  return control;
+}
+
+UILabel* PictureQualityHelp() {
+  UILabel* label = [UILabel new];
+  label.text = @"เกมวาดภาพที่ 720p เสมอ สองแบบหลังขยายให้คมด้วย MetalFX ซึ่งเป็นตัวขยายภาพของ Apple แบบเดียวกับ FSR ยิ่งละเอียดเครื่องยิ่งร้อน";
+  label.font = [UIFont preferredFontForTextStyle:UIFontTextStyleFootnote];
+  label.textColor = UIColor.secondaryLabelColor;
+  label.numberOfLines = 0;
+  return label;
+}
+}  // namespace
+
+namespace {
+// The model whose recommended settings were last filled in.
+NSString* const kTunedModelPreference = @"TunedForModel";
+
+std::string ModelIdentifier() {
+  utsname system{};
+  return uname(&system) == 0 ? system.machine : "";
+}
+
+void UseRecommendedSettings(bool keepSaved) {
+  const device::Profile profile = device::ProfileFor(ModelIdentifier());
+  NSUserDefaults* preferences = NSUserDefaults.standardUserDefaults;
+  const auto save = [&](NSString* key, id value) {
+    if (!keepSaved || ![preferences objectForKey:key]) {
+      [preferences setObject:value forKey:key];
+    }
+  };
+  save(kPictureQualityPreference, @(profile.pictureQuality));
+  save(kFxaaPreference, @(profile.fxaa));
+  save(SettingKey(kGraphicsOptions[kTextureFilteringOption]), @(profile.anisotropic));
+}
+
+UIView* RecommendedSettingsRow(void (^close)(void)) {
+  const std::string_view known = device::Name(ModelIdentifier());
+  NSString* name = known.empty() ? @"เครื่องนี้" : [NSString stringWithUTF8String:known.data()];
+  UILabel* label = [UILabel new];
+  label.text = [NSString stringWithFormat:@"ครั้งแรกที่เปิด แอปตั้งค่าภาพให้เหมาะกับ %@ แล้ว", name];
+  label.font = [UIFont preferredFontForTextStyle:UIFontTextStyleFootnote];
+  label.textColor = UIColor.secondaryLabelColor;
+  label.numberOfLines = 0;
+  UIButton* reset = [UIButton buttonWithType:UIButtonTypeSystem];
+  [reset setTitle:@"ใช้ค่าแนะนำ" forState:UIControlStateNormal];
+  [reset setContentCompressionResistancePriority:UILayoutPriorityRequired
+                                         forAxis:UILayoutConstraintAxisHorizontal];
+  // The panel shows the new choices when it opens again.
+  [reset addAction:[UIAction actionWithHandler:^(UIAction*) {
+    UseRecommendedSettings(false);
+    close();
+  }] forControlEvents:UIControlEventTouchUpInside];
+  UIStackView* row = [[UIStackView alloc] initWithArrangedSubviews:@[label, reset]];
+  row.spacing = 12;
+  row.alignment = UIStackViewAlignmentCenter;
+  return row;
+}
+}  // namespace
+
+void TuneForDevice() {
+  if (!UsesMetalDriver()) {
+    return;
+  }
+  NSUserDefaults* preferences = NSUserDefaults.standardUserDefaults;
+  NSString* model = [NSString stringWithUTF8String:ModelIdentifier().c_str()];
+  NSString* tuned = [preferences stringForKey:kTunedModelPreference];
+  if ([tuned isEqualToString:model]) {
+    return;
+  }
+  // Settings that came from another phone, in a backup, do not fit this one.
+  UseRecommendedSettings(tuned == nil);
+  [preferences setObject:model forKey:kTunedModelPreference];
+}
+
+NSString* PictureSummary() {
+  if (!UsesMetalDriver()) {
+    return @"720p";
+  }
+  static NSString* const kNames[] = {@"720p", @"720p → 1080p", @"720p → เต็มจอ"};
+  const BOOL fxaa = [NSUserDefaults.standardUserDefaults boolForKey:kFxaaPreference];
+  return [kNames[PictureQuality()] stringByAppendingString:fxaa ? @" + FXAA" : @""];
+}
+
+void ApplyPictureQuality() {
+  const auto setOutput = MetalFunction<bool (*)(uint32_t, bool)>("RexMetalSetOutput");
+  if (!setOutput) {
+    return;
+  }
+  const NSInteger quality = PictureQuality();
+  uint32_t height = 720;
+  if (quality == 1) {
+    height = 1080;
+  } else if (quality == 2) {
+    // The screen's short side, up to twice the game's height, as far as MetalFX looks good.
+    const CGSize screen = UIScreen.mainScreen.nativeBounds.size;
+    height = std::clamp<uint32_t>(uint32_t(std::min(screen.width, screen.height)), 720, 1440);
+  }
+  setOutput(height, quality != 0);
+  if (const auto setFxaa = MetalFunction<void (*)(bool)>("RexMetalSetFxaa")) {
+    setFxaa([NSUserDefaults.standardUserDefaults boolForKey:kFxaaPreference]);
+  }
+}
+
 void AppendGraphicsPreferences(std::vector<std::string>& arguments) {
+  if (UsesMetalDriver()) {
+    std::string options;
+    // The driver has its own copy of this option, under its own name.
+    if (const Choice* choice = SavedChoice(kGraphicsOptions[kTextureFilteringOption])) {
+      options += std::string("--anisotropic_override=") + choice->value + " ";
+    }
+    if (device::IsShortOfMemory(NSProcessInfo.processInfo.physicalMemory)) {
+      // Megabytes of textures and seconds unused, in place of 384, 768 and 30.
+      options += "--texture_cache_memory_limit_soft=256 --texture_cache_memory_limit_hard=640 "
+                 "--texture_cache_memory_limit_soft_lifetime=10 ";
+    }
+    if (const char* given = std::getenv("REX_METAL_OPTIONS")) {
+      options += given;
+    }
+    setenv("REX_METAL_OPTIONS", options.c_str(), 1);
+  }
   for (const GraphicsOption& option : kGraphicsOptions) {
     if (const Choice* choice = SavedChoice(option)) {
       arguments.emplace_back(std::string("--") + option.setting + "=" + choice->value);
@@ -92,7 +261,8 @@ void AddSettingRow(UIStackView* rows, NSString* title, UIControl* control) {
   control.accessibilityLabel = title;
 }
 
-UISegmentedControl* GraphicsControl(const GraphicsOption& option, std::string_view selected) {
+UISegmentedControl* GraphicsControl(const GraphicsOption& option, std::string_view selected,
+                                    BOOL beforeLaunch) {
   NSMutableArray<NSString*>* labels = [NSMutableArray array];
   NSInteger selection = UISegmentedControlNoSegment;
   for (const Choice& choice : option.choices) {
@@ -111,7 +281,7 @@ UISegmentedControl* GraphicsControl(const GraphicsOption& option, std::string_vi
     }
     const Choice& choice = option.choices[index];
     auto& registry = rex::GetSettingsRegistry();
-    if (option.restart || registry.SetText(option.setting, choice.value)) {
+    if (beforeLaunch || option.restart || registry.SetText(option.setting, choice.value)) {
       [NSUserDefaults.standardUserDefaults setObject:[NSString stringWithUTF8String:choice.value]
                                              forKey:SettingKey(option)];
       return;
@@ -127,7 +297,8 @@ UISegmentedControl* GraphicsControl(const GraphicsOption& option, std::string_vi
 }
 }  // namespace
 
-UIView* CreateGameSettingsPanel(BOOL showHUD, void (^setHUDVisible)(BOOL), void (^close)(void)) {
+UIView* CreateGameSettingsPanel(BOOL beforeLaunch, BOOL showHUD,
+                                void (^setHUDVisible)(BOOL), void (^close)(void)) {
   UIView* backdrop = [UIView new];
   backdrop.backgroundColor = [UIColor colorWithWhite:0 alpha:0.55];
   backdrop.overrideUserInterfaceStyle = UIUserInterfaceStyleDark;
@@ -135,17 +306,24 @@ UIView* CreateGameSettingsPanel(BOOL showHUD, void (^setHUDVisible)(BOOL), void 
 
   UIView* card = [UIView new];
   card.translatesAutoresizingMaskIntoConstraints = NO;
-  card.backgroundColor = [UIColor colorWithWhite:0.085 alpha:0.98];
-  card.layer.cornerRadius = 18;
+  card.layer.cornerRadius = 28;
+  if (beforeLaunch) {
+    UIVisualEffectView* glass = GlassPane(28, [UIColor colorWithWhite:0.04 alpha:0.7]);
+    glass.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
+    [card addSubview:glass];
+  } else {
+    // Glass over the running game would take time from its own drawing.
+    card.backgroundColor = [UIColor colorWithWhite:0.085 alpha:0.98];
+  }
   [backdrop addSubview:card];
 
   UILabel* title = [UILabel new];
-  title.text = @"Settings";
+  title.text = @"ตั้งค่า";
   title.font = [UIFont preferredFontForTextStyle:UIFontTextStyleTitle2];
   title.accessibilityTraits |= UIAccessibilityTraitHeader;
   UIButton* done = [UIButton systemButtonWithImage:[UIImage systemImageNamed:@"xmark"]
                                   target:nil action:nullptr];
-  done.accessibilityLabel = @"Close Settings";
+  done.accessibilityLabel = @"ปิดหน้าตั้งค่า";
   [done addAction:[UIAction actionWithHandler:^(UIAction*) { close(); }]
       forControlEvents:UIControlEventTouchUpInside];
   UIStackView* header = [[UIStackView alloc] initWithArrangedSubviews:@[title, done]];
@@ -191,27 +369,57 @@ UIView* CreateGameSettingsPanel(BOOL showHUD, void (^setHUDVisible)(BOOL), void 
     [rows.widthAnchor constraintEqualToAnchor:scroll.frameLayoutGuide.widthAnchor],
   ]];
 
+  const bool metal = UsesMetalDriver();
+  if (metal) {
+    // While playing, what has to be reached quickly comes first.
+    [rows addArrangedSubview:beforeLaunch ? RecommendedSettingsRow(close) : CreateFrameCaptureRow()];
+    AddSettingRow(rows, @"ความละเอียดภาพ", PictureQualityControl());
+    [rows addArrangedSubview:PictureQualityHelp()];
+    AddSettingRow(rows, @"ลบรอยหยัก (FXAA)", FxaaControl());
+  }
   auto& registry = rex::GetSettingsRegistry();
   for (const GraphicsOption& option : kGraphicsOptions) {
-    const auto setting = registry.Find(option.setting);
-    if (!setting) {
+    if (metal && !option.metal) {
       continue;
     }
-    const Choice* saved = option.restart ? SavedChoice(option) : nullptr;
-    const std::string selected = saved ? saved->value : (*setting)->GetText();
-    AddSettingRow(rows, [NSString stringWithUTF8String:option.title], GraphicsControl(option, selected));
+    const Choice* saved = beforeLaunch || option.restart ? SavedChoice(option) : nullptr;
+    std::string selected;
+    if (beforeLaunch) {
+      if (!option.initial) {
+        continue;
+      }
+      selected = saved ? saved->value : option.initial;
+    } else {
+      const auto setting = registry.Find(option.setting);
+      if (!setting) {
+        continue;
+      }
+      selected = saved ? saved->value : (*setting)->GetText();
+    }
+    NSString* title = [NSString stringWithUTF8String:option.title];
+    if (option.restart && !beforeLaunch) {
+      title = [title stringByAppendingString:@" (มีผลเมื่อเปิดใหม่)"];
+    }
+    AddSettingRow(rows, title, GraphicsControl(option, selected, beforeLaunch));
   }
 
-  AddSettingRow(rows, @"Background shader compilation",
+  AddSettingRow(rows, @"สร้างเชเดอร์เบื้องหลัง",
                 background_shaders::Control(wwe2k17::kBackgroundByDefault));
-  [rows addArrangedSubview:background_shaders::Help()];
+  if (!beforeLaunch) {
+    [rows addArrangedSubview:background_shaders::Help()];
+  }
 
   UISwitch* hud = [UISwitch new];
   hud.on = showHUD;
   [hud addAction:[UIAction actionWithHandler:^(UIAction* action) {
     setHUDVisible(((UISwitch*)action.sender).isOn);
   }] forControlEvents:UIControlEventValueChanged];
-  AddSettingRow(rows, @"Performance HUD", hud);
+  AddSettingRow(rows, @"แสดงแถบประสิทธิภาพ", hud);
+
+  if (beforeLaunch) {
+    [rows addArrangedSubview:CreateShaderStoreRow()];
+    return backdrop;
+  }
 
   static constexpr double speeds[] = {0.5, 1.0, 2.0};
   UISegmentedControl* speed = [[UISegmentedControl alloc] initWithItems:@[@"½×", @"1×", @"2×"]];
@@ -226,7 +434,7 @@ UIView* CreateGameSettingsPanel(BOOL showHUD, void (^setHUDVisible)(BOOL), void 
       rex::Clock::SetGuestTimeScalar(speeds[index]);
     }
   }] forControlEvents:UIControlEventValueChanged];
-  AddSettingRow(rows, @"Game Speed (Cheat)", speed);
+  AddSettingRow(rows, @"ความเร็วเกม (สูตรโกง)", speed);
   [rows addArrangedSubview:CreateShaderStoreRow()];
   return backdrop;
 }

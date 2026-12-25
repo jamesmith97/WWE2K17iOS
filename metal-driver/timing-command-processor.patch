@@ -1,0 +1,30 @@
+--- a/src/xenia/gpu/metal/metal_command_processor.cc
++++ b/src/xenia/gpu/metal/metal_command_processor.cc
+@@ -34,6 +34,7 @@
+ #include "third_party/metal-cpp/Foundation/NSURL.hpp"
+ #include "third_party/metal-cpp/Metal/MTLEvent.hpp"
+ 
++#include "pass_timing.h"
+ #include "spirv2air.h"
+ 
+ #include "third_party/fmt/include/fmt/format.h"
+@@ -5159,8 +5160,10 @@
+     ResetMslRenderEncoderStateCache();
+     // Note: renderCommandEncoder() returns an autoreleased object, we must
+     // retain it.
++    pass_timing::Attach(pass_descriptor, GetDrawScissorBottom());
+     current_render_encoder_ =
+         current_command_buffer_->renderCommandEncoder(pass_descriptor);
++    pass_timing::Detach(pass_descriptor);
+     if (!current_render_encoder_) {
+       if (clear_quad_dontcare_mask) {
+         render_target_cache_->RestoreClearQuadLoadActions(
+@@ -6009,7 +6012,7 @@
+ }
+ 
+ #define COMMAND_PROCESSOR MetalCommandProcessor
+-#include "../pm4_command_processor_implement.h"
++#include "xenia/gpu/pm4_command_processor_implement.h"
+ #undef COMMAND_PROCESSOR
+ 
+ }  // namespace metal

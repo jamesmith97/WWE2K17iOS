@@ -1,0 +1,22 @@
+--- a/src/xenia/ui/metal/metal_presenter.mm
++++ b/src/xenia/ui/metal/metal_presenter.mm
+@@ -26,6 +26,7 @@
+ #include "xenia/ui/shaders/bytecode/metal/guest_output_bilinear_dither_ps.h"
+ #include "xenia/ui/shaders/bytecode/metal/guest_output_bilinear_ps.h"
+ #include "xenia/ui/shaders/bytecode/metal/guest_output_triangle_strip_rect_vs.h"
++#include "fxaa.h"
+ #if !XE_PLATFORM_IOS
+ #include "xenia/ui/surface_mac.h"
+ #endif
+@@ -1630,6 +1631,11 @@
+           (gamma_dest_texture.textureType == MTLTextureType2DArray)
+               ? (id<MTLComputePipelineState>)copy_texture_convert_pipeline_2d_array_
+               : (id<MTLComputePipelineState>)copy_texture_convert_pipeline_2d_;
++      if (gamma_dest_texture.textureType == MTLTextureType2D) {
++        if (id fxaa = FxaaPipeline((__bridge id<MTLDevice>)device_)) {
++          pipeline = (id<MTLComputePipelineState>)fxaa;
++        }
++      }
+       [convert_encoder setComputePipelineState:pipeline];
+       [convert_encoder setTexture:gamma_dest_texture atIndex:0];
+       [convert_encoder setTexture:dest_metal_texture atIndex:1];

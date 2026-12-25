@@ -1,0 +1,20 @@
+--- a/src/kernel/memory.cpp
++++ b/src/kernel/memory.cpp
+@@ -1328,7 +1328,7 @@
+ 
+   u32 available_page_count = high_page_number - low_page_number + 1;
+   if (!page_count || page_count > available_page_count) {
+-    DeferLog(rex::log::Level::kError, "BaseHeap::Alloc page count too big for requested range");
++    DeferLog(rex::log::Level::kDebug, "BaseHeap::Alloc page count too big for requested range");
+     return false;
+   }
+ 
+@@ -1986,7 +1986,7 @@
+   u32 parent_address;
+   if (!parent_heap_->AllocRangeLocked(parent_low_address, parent_high_address, size, alignment,
+                                       allocation_type, protect, top_down, &parent_address)) {
+-    DeferLog(rex::log::Level::kError,
++    DeferLog(rex::log::Level::kDebug,
+              "PhysicalHeap::AllocRange unable to alloc physical memory in parent heap");
+     return false;
+   }

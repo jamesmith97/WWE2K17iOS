@@ -3,7 +3,11 @@
 <plist version="1.0">
 <dict>
     <key>CFBundleDevelopmentRegion</key>
-    <string>en</string>
+    <string>th</string>
+    <key>CFBundleLocalizations</key>
+    <array>
+        <string>th</string>
+    </array>
     <key>CFBundleDisplayName</key>
     <string>WWE 2K17</string>
     <key>CFBundleName</key>
@@ -32,6 +36,8 @@ ${wwe2k17_icon_info}
     <true/>
     <key>LSSupportsOpeningDocumentsInPlace</key>
     <true/>
+    <key>NSPhotoLibraryAddUsageDescription</key>
+    <string>เพื่อบันทึกรูป QR ลงอัลบั้ม</string>
     <key>UILaunchScreen</key>
     <dict/>
     <key>UISupportedInterfaceOrientations</key>

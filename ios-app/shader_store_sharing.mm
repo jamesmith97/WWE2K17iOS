@@ -77,11 +77,11 @@ NSString* StoreSummary() {
   const fs::path store = shader_store::StoreFolder();
   const size_t shaders = CountEntries(FindStoreFile(store, true), true);
   const size_t pipelines = CountEntries(FindStoreFile(store, false), false);
-  NSString* text = [NSString stringWithFormat:@"%@ shaders · %@ pipelines", Grouped(shaders),
+  NSString* text = [NSString stringWithFormat:@"เชเดอร์ %@ · ไปป์ไลน์ %@", Grouped(shaders),
                                               Grouped(pipelines)];
   const size_t staged = CountStaged(true) + CountStaged(false);
   if (staged) {
-    text = [text stringByAppendingFormat:@"\n%@ imported, added at next launch", Grouped(staged)];
+    text = [text stringByAppendingFormat:@"\nนำเข้าแล้ว %@ รายการ จะเพิ่มเมื่อเปิดเกมครั้งถัดไป", Grouped(staged)];
   }
   return text;
 }
@@ -98,7 +98,7 @@ void ShowMessage(UIViewController* presenter, NSString* title, NSString* message
   UIAlertController* alert = [UIAlertController alertControllerWithTitle:title
                                                                  message:message
                                                           preferredStyle:UIAlertControllerStyleAlert];
-  [alert addAction:[UIAlertAction actionWithTitle:@"OK" style:UIAlertActionStyleDefault handler:nil]];
+  [alert addAction:[UIAlertAction actionWithTitle:@"ตกลง" style:UIAlertActionStyleDefault handler:nil]];
   [presenter presentViewController:alert animated:YES completion:nil];
 }
 
@@ -182,7 +182,7 @@ ImportResult StageImports(NSArray<NSURL*>* urls) {
     }
     const bool shaders = shader_store::IsShaderStore(data);
     if (!shaders && !shader_store::IsPipelineStore(data)) {
-      result.notes.push_back(picked + " is not a shader store file");
+      result.notes.push_back(picked + " ไม่ใช่ไฟล์คลังเชเดอร์");
       continue;
     }
     // The cache file this one belongs to, or the shipped one when this device has none yet.
@@ -191,20 +191,20 @@ ImportResult StageImports(NSArray<NSURL*>* urls) {
       reference = FindStoreFile(bundled, shaders);
     }
     if (reference.empty()) {
-      result.notes.push_back(picked + ": play the game once before importing");
+      result.notes.push_back(picked + ": ต้องเข้าเล่นเกมหนึ่งครั้งก่อนนำเข้า");
       continue;
     }
     const std::string target = reference.filename().string();
     const std::string title = HexPrefix(picked);
     if (!title.empty() && title != HexPrefix(target)) {
-      result.notes.push_back(picked + " was recorded for another game");
+      result.notes.push_back(picked + " เป็นไฟล์ของเกมอื่น");
       continue;
     }
     const size_t header =
         shaders ? shader_store::kShaderFileHeader : shader_store::kPipelineFileHeader;
     const std::vector<uint8_t> existing = ReadFile(reference);
     if (existing.size() < header || std::memcmp(existing.data(), data.data(), header) != 0) {
-      result.notes.push_back(picked + " was recorded by another version of the app");
+      result.notes.push_back(picked + " มาจากแอปคนละเวอร์ชัน");
       continue;
     }
     // Keys this device has, ships, or already has waiting, so only new entries are staged.
@@ -247,7 +247,7 @@ ImportResult StageImports(NSArray<NSURL*>* urls) {
       out = std::move(combined);
     }
     if (!WriteFile(staged, out)) {
-      result.notes.push_back(picked + " could not be saved");
+      result.notes.push_back(picked + " บันทึกไม่สำเร็จ");
       continue;
     }
     (shaders ? result.shaders : result.pipelines) += added;
@@ -268,23 +268,25 @@ ImportResult StageImports(NSArray<NSURL*>* urls) {
   const ImportResult result = StageImports(urls);
   NSMutableString* message = [NSMutableString string];
   if (result.shaders || result.pipelines) {
-    [message appendFormat:@"%@ new shaders and %@ new pipelines are added the next time %@ starts, "
-                          @"behind Preparing shaders.",
+    [message appendFormat:@"จะเพิ่มเชเดอร์ใหม่ %@ และไปป์ไลน์ใหม่ %@ เมื่อเปิด %@ ครั้งถัดไป "
+                          @"ในหน้ากำลังเตรียมเชเดอร์",
                           Grouped(result.shaders), Grouped(result.pipelines), AppName()];
   } else if (result.notes.empty()) {
-    [message appendString:@"This device already has every shader in the files."];
+    [message appendString:@"เครื่องนี้มีเชเดอร์ทั้งหมดในไฟล์แล้ว"];
   }
   for (const std::string& note : result.notes) {
-    [message appendFormat:@"%@%s.", message.length ? @"\n" : @"", note.c_str()];
+    // Not %s, which does not read UTF-8 and would garble the Thai text.
+    [message appendFormat:@"%@%@", message.length ? @"\n" : @"",
+                          [NSString stringWithUTF8String:note.c_str()]];
   }
   self.summary.text = StoreSummary();
-  ShowMessage(self.presenter, @"Import Shaders", message);
+  ShowMessage(self.presenter, @"นำเข้าเชเดอร์", message);
 }
 @end
 
 UIView* CreateShaderStoreRow(void) {
   UILabel* title = [UILabel new];
-  title.text = @"Recorded Shaders";
+  title.text = @"เชเดอร์ที่บันทึกไว้";
   title.font = [UIFont preferredFontForTextStyle:UIFontTextStyleSubheadline];
   title.textColor = UIColor.labelColor;
   UILabel* summary = [UILabel new];
@@ -297,15 +299,15 @@ UIView* CreateShaderStoreRow(void) {
   labels.spacing = 2;
 
   UIButton* share = [UIButton buttonWithType:UIButtonTypeSystem];
-  [share setTitle:@"Share" forState:UIControlStateNormal];
-  share.accessibilityLabel = @"Share Recorded Shaders";
+  [share setTitle:@"แชร์" forState:UIControlStateNormal];
+  share.accessibilityLabel = @"แชร์เชเดอร์ที่บันทึกไว้";
   __weak UIButton* weakShare = share;
   [share addAction:[UIAction actionWithHandler:^(UIAction*) {
     UIButton* button = weakShare;
     UIViewController* presenter = Presenter(button);
     NSArray<NSURL*>* copies = ExportCopies();
     if (copies.count == 0) {
-      ShowMessage(presenter, @"Share Shaders", @"No shaders are recorded yet. Play for a while first.");
+      ShowMessage(presenter, @"แชร์เชเดอร์", @"ยังไม่มีเชเดอร์ที่บันทึกไว้ ลองเล่นสักพักก่อน");
       return;
     }
     UIActivityViewController* sheet =
@@ -316,8 +318,8 @@ UIView* CreateShaderStoreRow(void) {
   }] forControlEvents:UIControlEventTouchUpInside];
 
   UIButton* import = [UIButton buttonWithType:UIButtonTypeSystem];
-  [import setTitle:@"Import" forState:UIControlStateNormal];
-  import.accessibilityLabel = @"Import Shaders";
+  [import setTitle:@"นำเข้า" forState:UIControlStateNormal];
+  import.accessibilityLabel = @"นำเข้าเชเดอร์";
   __weak UIButton* weakImport = import;
   __weak UILabel* weakSummary = summary;
   [import addAction:[UIAction actionWithHandler:^(UIAction*) {

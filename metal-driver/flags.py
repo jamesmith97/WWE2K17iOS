@@ -12,4 +12,5 @@ for line in text.splitlines():
             if a in ("-MT", "-MF", "-o"): skip = 1; continue
             if a in ("-MD", "-c", "-g") or a.startswith("-flto"): continue
             out.append(shlex.quote(a))
-        print(" ".join(out)); break
+        # As in recompile.py.
+        print(" ".join([*out, "-DXE_OPTION_GPU_TRACE=1"])); break

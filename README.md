@@ -44,7 +44,7 @@ This repository holds only the build recipe, the iOS app shell, the Metal driver
 - In the phone's match the GPU was 80–91% busy, against 22–32% in the Mac's matches, so there is little headroom left at 60 FPS. The phone reached thermal state 1 near the end of a 5.5-minute session; longer sessions on a hot phone have not been measured.
 - A shader the bundled store does not hold is compiled the first time it is drawn, which pauses that frame. Each one pauses only once on a device. The store covers what was played: the menus, the WrestleMania and Raw arenas, a Hell in a Cell cage and the entrances of Brock Lesnar, Roman Reigns and Cesaro. Other arenas, entrances, match types and modes are not recorded.
 - Tag team, multi-man, Royal Rumble and other match types, Universe, MyCareer, Creations and the shop have not been tried. Entrances have been seen on macOS only.
-- The touch layout is the generic one shared by these ports and has not been tuned for a wrestling game. A controller is the better choice.
+- The touch layout is arranged for this game's controls but has not been tried on a phone yet.
 
 ## How it works
 
@@ -102,7 +102,7 @@ python3 stage.py '/path/to/WWE 2K17.iso'
 cd local && "$rexglue_sdk/bin/rexglue" codegen wwe2k17_manifest.toml && cd ..
 ```
 
-`stage.py` verifies the disc revision and the executable's hash, then stages it. Code generation writes 594 C++ files in about 11 seconds.
+`stage.py` verifies the disc revision and the executable's hash, then stages it. It also takes a `default.xex` already extracted from the disc. Code generation writes 594 C++ files in about 11 seconds.
 
 ### 2. Build the iOS runtime
 
@@ -132,7 +132,7 @@ The app expects the finished `.dylib` files in `local/rexglue-source/out/ios-arm
 
 ### 3. Build the Metal driver
 
-The driver compiles the XeniOS graphics sources unmodified against the stand-in headers in [metal-driver/shim](metal-driver/shim) and links XeniOS's own static libraries. Build XeniOS for iOS first, following its instructions, with Ninja in Release mode. This project was built against XeniOS commit `0761cac`.
+The driver compiles the XeniOS graphics sources, unmodified except for one place in the presenter ([presenter-fxaa.patch](metal-driver/presenter-fxaa.patch)), against the stand-in headers in [metal-driver/shim](metal-driver/shim) and links XeniOS's own static libraries. Build XeniOS for iOS first, following its instructions, with Ninja in Release mode. This project was built against XeniOS commit `0761cac`. That commit is not in the public repository; the GitHub build uses `f91acfe15`.
 
 ```sh
 XENIOS_SOURCE='/path/to/XeniOS' \
@@ -157,6 +157,16 @@ cmake --build local/build-ios --parallel 8
 
 **Shader store.** Any `*.xsh` and `*.xpso` files in `local/shader-store` are copied into the app, and the app adds them to its shader cache at launch, see [Shader compilation](#shader-compilation). The folder is optional. Its files hold the game's own shader code, so they stay private like the rest of `local/`.
 
+### Building without a Mac
+
+[.github/workflows/ios.yml](.github/workflows/ios.yml) builds the app on GitHub's Macs, which are free for a public repository. The app holds the game's translated code, so the game's files and the finished IPA stay in a separate private repository, `wwe2k17-ios-build` under the same owner:
+
+1. In the private repository, create a release tagged `game-input` and attach the `default.xex` from your own disc, as it is or zipped as `default.zip`.
+2. Create a [fine-grained token](https://github.com/settings/personal-access-tokens/new) limited to the private repository, with **Contents: Read and write**, and save it in this repository as an Actions secret named `RELEASE_TOKEN`.
+3. Run the **iOS app** workflow. Each run adds a release with the IPA to the private repository.
+
+The IPA is signed ad hoc and has to be signed again by the tool that installs it.
+
 ### Windowed macOS build for testing
 
 `stage.py` also copies [mac-app](mac-app), [game_fixes.cpp](game_fixes.cpp) and [renderer_options.h](renderer_options.h) into `local/`, which makes `local/` a buildable source tree for the same translated code. It is the quickest way to check a change before touching a phone. For Metal on the Mac, build XeniOS for macOS, run `metal-driver/build-mac.sh` with the same variables as above, and copy `local/xenios-gpu/librexgpu-xenos-metal.dylib` next to the executable. The SDK's build step does not copy it.
@@ -177,12 +187,16 @@ local/build-mac/wwe2k17 --app.root="$PWD/local/mac-run" \
 ## Install and run
 
 1. Sign `local/build-ios/wwe2k17.app` with your development identity, or sideload it. The bundle ID is `org.wwe2k17recomp.ios`. The bundle contains compiled game code, so keep it with your private build outputs.
-2. Copy the verified disc image to `Documents/WWE 2K17.iso` inside the app's container.
-3. Launch **WWE 2K17** from the home screen. The first launch builds the stored shaders behind a **Preparing shaders** screen.
+2. Launch **WWE 2K17** from the home screen. The launcher opens first: tap **เลือกไฟล์ ISO** (Choose ISO) and pick the disc image in Files, or move the `.iso` to **On My iPhone > WWE 2K17** there. The launcher checks that it is the supported revision and not cut off, and unpacks it into the **Game** folder in the same place. That needs as much free space as the game's files take. A folder unpacked on a computer can also be copied there as **Game**.
+3. Then **เข้าสังเวียน** (Enter the ring) starts the game. The first launch builds the stored shaders behind a **กำลังเตรียมเชเดอร์** (Preparing shaders) screen.
+
+**ไฟล์เกม** (Game files) unpacks a disc again, compares every byte with what was unpacked, and deletes disc images that are no longer needed. For mods, replace files in **Game** using Files; the check lists them as changed. **อัปเดต** (Update) asks GitHub for the number of the newest build and opens its page; it cannot install it. The launcher also tells whether the app was signed with the raised memory limit; tapping that opens the numbers, what it means and how to get it.
+
+The launcher also opens **ตั้งค่า** (Settings), where every choice takes effect in the same launch, and **แจ้งบัค** (Report a bug), which sends a note, up to three pictures and the logs straight to the developer's [server](tools/report-worker). It also opens by itself after the game closed while being played; nothing is sent until the player taps send. There are at most two log files, in `Documents/logs`. `wwe2k17.log` holds the latest use of the app, and the launch after a game was played moves it to `wwe2k17-backup.log`; opening the app without playing leaves the backup alone. The log holds the runtime's lines and the app's own: phone model, memory, chosen settings, the steps of choosing the disc, memory every 30 seconds while playing, and the call stack of a crash. Passing `--title.game_root=…` on the command line skips the launcher.
 
 On the first launch the game asks to create save data (choose **Yes**) and shows its online user agreement: open **View EULA** and **View Privacy Statement** once each, then **Agree**. Xbox Live features are not available.
 
-**Icon.** To use your own icon, place an asset catalog with an `AppIcon.appiconset` at `local/AppIcon.xcassets` before configuring, or pass `-DWWE2K17_APP_ICON_ASSETS=/path/to/AppIcon.xcassets`.
+**Icon.** The app's icon, title and launcher picture are original 3D renders in [ios-app/art](ios-app/art). To use another icon, place an asset catalog with an `AppIcon.appiconset` at `local/AppIcon.xcassets` before configuring, or pass `-DWWE2K17_APP_ICON_ASSETS=/path/to/AppIcon.xcassets`.
 
 **Memory.** The [entitlements file](ios-app/App.entitlements) requests the [Increased Memory Limit](https://developer.apple.com/documentation/bundleresources/entitlements/com.apple.developer.kernel.increased-memory-limit) entitlement. The test builds were signed with a wildcard development profile that does not grant it, and the game ran without it.
 
@@ -190,19 +204,42 @@ On the first launch the game asks to create save data (choose **Yes**) and shows
 
 ## Controls, HUD and settings
 
-**Touch controls.** The landscape overlay provides two analog sticks, a D-pad, ABXY, both bumpers and triggers, stick clicks, View and Menu. Tap **Layout** to drag individual controls, then **Done** to play. Positions are saved, and **Reset** restores the default layout. A connected controller hides the touch controls.
+**Touch controls.** The landscape overlay has every Xbox control, arranged so that the game's button combinations need only two thumbs. The app's own text is in Thai: each button shows its Xbox letter, as in the game's prompts, and what it does in a match. The game's own text comes from the disc and is not translated.
 
-**Fit and Fill.** The switch keeps the original aspect ratio (**Fit**) or stretches the image to the full display (**Fill**).
+| To do this | Touch |
+| --- | --- |
+| Run (LT + left stick) | Push the left stick past its rim; the knob turns orange. **LT** also works on its own |
+| Reverse (RT) | The large button beside ABXY |
+| Drag an opponent from a chain grapple (LT + RT + left stick) | Push the left stick past its rim and hold **RT** |
+| Limb targeting (RB + ABXY) | Hold **RB** with the left thumb and tap with the right |
+| Enter or leave the ring (LB + left stick) | Hold **LB** with the right thumb and push the stick towards the ropes |
+| Taunt (D-pad) | Above the left stick |
 
-**Performance HUD.** The panel shows FPS, the app's CPU share, GPU use, memory footprint and the iOS [thermal state](https://developer.apple.com/documentation/foundation/processinfo/thermalstate-swift.enum). The gear button opens the settings panel, where the HUD can be turned off. The FPS figure covers half a second, so a single long frame shows as a brief drop to a few FPS.
+Because running holds LT, pushing the stick past its rim also presses LT in menus.
 
-**Recorded Shaders.** The settings panel shows how many shaders and pipelines the phone has recorded. **Share** sends a copy through the iOS share sheet (AirDrop, Messages, Mail, Files). **Import** takes store files someone else shared and adds what is new the next time the game starts, behind the **Preparing shaders** screen. Files recorded for another game or by another version of the app are refused.
+Tap **แก้ไข** (Edit) to drag individual controls, then **เสร็จ** (Done) to play. While editing, the **โปร่งใส** (Transparency) slider at the top fades all the controls, up to 90%. Both are saved, and **รีเซ็ต** (Reset) restores the defaults. Positions saved with the earlier generic layout are not carried over. A connected controller hides the touch controls.
 
-**Background shader compilation.** This switch in the settings panel decides what happens to a shader the bundled store does not hold. Off, the default, compiles it before its first draw, which pauses that frame. On compiles it in the background, which can reduce pauses in new areas, though some draws still wait and effects can briefly be missing or look wrong. It takes effect after the game is fully closed and opened again. The stored shaders are built at launch either way.
+[tests/touch_layout_test.cpp](tests/touch_layout_test.cpp) checks the default layout on a range of screen sizes and runs on any machine with a C++20 compiler; its first lines give the command.
+
+**Picture quality.** The game draws at 720p. **ความละเอียดภาพ** in Settings shows that as it is, or enlarges it to 1080p or to the screen's own resolution with MetalFX spatial upscaling. **ลบรอยหยัก (FXAA)** smooths edges in the 720p picture before that. Both change at once.
+
+**Device settings.** On its first launch the app picks the picture settings for the iPhone model ([device_profile.h](ios-app/device_profile.h)): 720p without extras on A13 and A14 (iPhone 11 and 12), 1080p on A15 to A18, the screen's resolution on A19 and later, with FXAA from A17 Pro up. Phones with 4 GB of memory also keep fewer textures loaded. **ใช้ค่าแนะนำ** in the launcher's settings brings these back. The choices are estimates: only the iPhone Duo's speed has been measured.
+
+**Fit and Fill.** The switch keeps the original aspect ratio (**พอดี**) or stretches the image to the full display (**เต็มจอ**), which is where it starts.
+
+**Performance HUD.** The panel shows FPS and the average frame time, the app's memory footprint and the memory iOS still lets it use, battery level, the time of day and the iOS [thermal state](https://developer.apple.com/documentation/foundation/processinfo/thermalstate-swift.enum). GPU use is in the driver's log lines, see [Performance](#performance). The gear button opens the settings panel, where the HUD can be turned off. The FPS figure covers half a second, so a single long frame shows as a brief drop to a few FPS.
+
+**Recorded Shaders (เชเดอร์ที่บันทึกไว้).** The settings panel shows how many shaders and pipelines the phone has recorded. **แชร์** (Share) sends a copy through the iOS share sheet (AirDrop, Messages, Mail, Files). **นำเข้า** (Import) takes store files someone else shared and adds what is new the next time the game starts, behind the **กำลังเตรียมเชเดอร์** (Preparing shaders) screen. Files recorded for another game or by another version of the app are refused.
+
+**Background shader compilation (สร้างเชเดอร์เบื้องหลัง).** This switch in the settings panel decides what happens to a shader the bundled store does not hold. Off, the default, compiles it before its first draw, which pauses that frame. On compiles it in the background, which can reduce pauses in new areas, though some draws still wait and effects can briefly be missing or look wrong. It takes effect after the game is fully closed and opened again. The stored shaders are built at launch either way.
 
 ## Performance
 
 Measured on an iPhone Duo with the direct Metal driver. The driver writes one line to `Documents/logs` for every 300 frames the game presents, which is a 5-second window at 60 FPS, with the frame rate, the longest frame, the share of time the GPU was busy, the busiest threads and the phone's thermal state. The figures below come from those lines.
+
+With each of those lines the driver also lists the costliest render passes of one frame, timed with the GPU's own timestamps ([pass_timing.mm](metal-driver/pass_timing.mm)): size, samples and formats, how many there were, and their share of the frame.
+
+**iPhone 14 Pro Max, 19 minutes in all, 12 of them a match.** The menus ran at 60.0 FPS with the GPU 9–34% busy. The match ran at 37–55 FPS with the GPU 84–97% busy at thermal state 2, so on this phone the GPU sets the speed. With no shader store in the app, the first match load had pauses of up to 1.7 s while shaders were compiled. The app stayed under 2 GB and did not crash.
 
 **First launch after a clean install, about 5.5 minutes** (title, menus, one One on One match). The phone was at thermal state 0 and reached 1 for the last 7 windows. The app carried a store of 190 shaders and 454 pipelines recorded on macOS.
 
@@ -238,15 +275,19 @@ The game ran from the first build, but one of its threads used 86–97% of a cor
 
 ### Memory
 
-At boot and at each match load the runtime logs bursts of failed allocations (`PhysicalHeap::AllocRange unable to alloc physical memory`). The game sizes its pools by asking for large blocks and halving the request until one fits. Every load completed, so the runtime's default title memory limit, which matches the console's, is kept.
+At boot and at each match load the runtime logs bursts of failed allocations (`PhysicalHeap::AllocRange unable to alloc physical memory`). The game sizes its pools by asking for large blocks and halving the request until one fits. Every load completed, so the runtime's default title memory limit, which matches the console's, is kept. Those lines were 90% of a log, so patch 0018 moves them to the debug level.
 
 ### Shader compilation
 
-XeniOS compiles new shaders on background threads by default and meanwhile skips the draw or draws without the pixel shader, which shows as black flashes or wrong colours the first time something appears. With the **Background shader compilation** switch off, as it is by default, the app sets `--async_shader_compilation=false` ([renderer_options.h](renderer_options.h)), so each new shader is compiled before its first draw instead.
+XeniOS compiles new shaders on background threads by default and meanwhile skips the draw or draws without the pixel shader, which shows as black flashes or wrong colours the first time something appears. With the **สร้างเชเดอร์เบื้องหลัง** (Background shader compilation) switch off, as it is by default, the app sets `--async_shader_compilation=false` ([renderer_options.h](renderer_options.h)), so each new shader is compiled before its first draw instead.
 
-The app also sets `--metal_prebuild_stored_pipelines=true`, an option of this project's [driver](metal-driver/metal_driver.mm). At launch the driver builds every pipeline in the stored cache on its compile threads before the game starts, and the app shows a **Preparing shaders** screen with a progress bar. Compilation then returns to the synchronous mode for anything new.
+The app also sets `--metal_prebuild_stored_pipelines=true`, an option of this project's [driver](metal-driver/metal_driver.mm). At launch the driver builds every pipeline in the stored cache on its compile threads before the game starts, and the app shows a **กำลังเตรียมเชเดอร์** (Preparing shaders) screen with a progress bar. Compilation then returns to the synchronous mode for anything new.
 
-The stored cache grows as the game is played. [shader_store_seed.h](ios-app/shader_store_seed.h) adds the shaders and pipelines bundled in the app to the cache on each launch, keeping what the device recorded itself, and [tools/merge_shader_store.py](tools/merge_shader_store.py) merges recordings from several devices into one store. It takes folders or the files players send from **Recorded Shaders**, recognising each file by its header and the title ID its name starts with. Imports in the app are staged and added at the next launch, because the driver appends to the store files while the game runs. The driver records pipelines per graphics API, so recordings from Vulkan or Direct3D emulators cannot be used.
+The stored cache grows as the game is played. It lives in Application Support, because iOS empties the caches folder when it wants the space. [shader_store_seed.h](ios-app/shader_store_seed.h) adds the shaders and pipelines bundled in the app to the cache on each launch, keeping what the device recorded itself, and [tools/merge_shader_store.py](tools/merge_shader_store.py) merges recordings from several devices into one store. It takes folders or the files players send from **เชเดอร์ที่บันทึกไว้** (Recorded Shaders), recognising each file by its header and the title ID its name starts with. Imports in the app are staged and added at the next launch, because the driver appends to the store files while the game runs. The driver records pipelines per graphics API, so recordings from Vulkan or Direct3D emulators cannot be used.
+
+### Recording a frame
+
+A drawing fault cannot be explained from a screenshot. In the game's settings, **เก็บข้อมูลเฟรมภาพ** (Record a frame) saves everything the GPU was given for one frame, with the finished picture, as a zip for the share sheet ([frame_capture.mm](ios-app/frame_capture.mm)). XeniOS's trace tools can replay it on another machine. The file holds the game's textures and models, so keep it private.
 
 ### Audio
 
@@ -273,6 +314,7 @@ The [iOS audio driver](ios-app/remoteio.mm) feeds a stereo RemoteIO device from 
 | [0015](runtime-patches/0015-reset-gpu-ring-on-initialization.patch) | Reset both GPU ring positions when a ring is initialized again |
 | [0016](runtime-patches/0016-memexport-readback-changed-words.patch) | Copy back only the words a shader export changed |
 | [0017](runtime-patches/0017-stream-large-packages.patch) | Read large STFS packages in chunks when a whole-file mapping fails |
+| [0018](runtime-patches/0018-quiet-allocation-probes.patch) | Failed allocation probes logged at the debug level |
 
 The patches are shared with the other ports they were written for. 0007 to 0016 affect the Vulkan fallback driver only.
 
@@ -287,6 +329,7 @@ The patches are shared with the other ports they were written for. 0007 to 0016 
 | [templates/](templates) | Code generation template |
 | [ios-cpu/](ios-cpu) | Build of the recompiled executable |
 | [ios-app/](ios-app) | App shell: entry point, touch overlay, settings, audio driver, shader store seeding and sharing |
+| [tests/](tests) | Checks of the touch layout, disc check and device settings |
 | [mac-app/](mac-app) | Windowed macOS host for testing, with the scripted gamepad |
 | [metal-driver/](metal-driver) | Direct Metal graphics driver built on the XeniOS renderer |
 | [runtime-patches/](runtime-patches) | Patches for the ReXGlue 0.13.1 runtime |
@@ -295,6 +338,6 @@ The patches are shared with the other ports they were written for. 0007 to 0016 
 
 ## License
 
-The ReXGlue-derived patches and code generation template retain the [upstream license notice](third-party/ReXGlue-LICENSE). The Metal driver's stand-in headers mirror interfaces from XeniOS and Xenia, whose [license notice](third-party/XeniOS-LICENSE) is included.
+The ReXGlue-derived patches and code generation template retain the [upstream license notice](third-party/ReXGlue-LICENSE). The Metal driver's stand-in headers mirror interfaces from XeniOS and Xenia, whose [license notice](third-party/XeniOS-LICENSE) is included. The anti-aliasing is NVIDIA's FXAA 3.11 under [its own license](third-party/FXAA-LICENSE).
 
 WWE 2K17 and the WWE names and likenesses are the property of their respective owners. This project is not affiliated with or endorsed by them, ships none of their code or assets, and requires a disc you own.
