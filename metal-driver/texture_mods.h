@@ -6,7 +6,7 @@
 //                   largest level in the console's memory.
 //   REX_METAL_DUMP  a folder that gets each texture the game loads, once, as a PNG file of that name.
 //
-// Called by XeniOS's texture cache (texture-mods.patch) on the renderer's command thread. Pictures
+// Called by XeniOS's texture cache (texture-cache.patch) on the renderer's command thread. Pictures
 // are read and written on other threads. Textures are known by the address of XeniOS's object.
 
 #pragma once

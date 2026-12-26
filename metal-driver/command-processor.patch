@@ -1,0 +1,54 @@
+--- a/src/xenia/gpu/metal/metal_command_processor.cc
++++ b/src/xenia/gpu/metal/metal_command_processor.cc
+@@ -34,6 +34,8 @@
+ #include "third_party/metal-cpp/Foundation/NSURL.hpp"
+ #include "third_party/metal-cpp/Metal/MTLEvent.hpp"
+ 
++#include "host_pause.h"
++#include "pass_timing.h"
+ #include "spirv2air.h"
+ 
+ #include "third_party/fmt/include/fmt/format.h"
+@@ -1296,7 +1298,10 @@
+   }
+   if (!completed) {
+     uint32_t hits =
+-        resolve_fault_bound_hits_.fetch_add(1, std::memory_order_relaxed) + 1;
++        host_pause::Recent()
++            ? 0
++            : resolve_fault_bound_hits_.fetch_add(1, std::memory_order_relaxed) +
++                  1;
+     XELOGW(
+         "Metal: a CPU access of resolve output at 0x{:08X} waited {} ms for "
+         "submission {} (completed {}) and goes ahead without it",
+@@ -5159,8 +5164,10 @@
+     ResetMslRenderEncoderStateCache();
+     // Note: renderCommandEncoder() returns an autoreleased object, we must
+     // retain it.
++    pass_timing::Attach(pass_descriptor, GetDrawScissorBottom());
+     current_render_encoder_ =
+         current_command_buffer_->renderCommandEncoder(pass_descriptor);
++    pass_timing::Detach(pass_descriptor);
+     if (!current_render_encoder_) {
+       if (clear_quad_dontcare_mask) {
+         render_target_cache_->RestoreClearQuadLoadActions(
+@@ -5385,6 +5392,10 @@
+ }
+ 
+ void MetalCommandProcessor::EndCommandBuffer(CommandBufferKind next_kind) {
++  if (const int64_t held_ms = host_pause::Wait()) {
++    XELOGI("Metal: drawing goes on after {} ms away; {} command buffers failed",
++           held_ms, failed_command_buffers_.load(std::memory_order_relaxed));
++  }
+   // Before the commit: export output of this command buffer goes under the
+   // read watch while its owners can still name this submission.
+   FlushMemexportWatchRanges();
+@@ -6009,7 +6020,7 @@
+ }
+ 
+ #define COMMAND_PROCESSOR MetalCommandProcessor
+-#include "../pm4_command_processor_implement.h"
++#include "xenia/gpu/pm4_command_processor_implement.h"
+ #undef COMMAND_PROCESSOR
+ 
+ }  // namespace metal

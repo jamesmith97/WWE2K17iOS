@@ -269,6 +269,9 @@ jobs:
           mkdir -p local/ipa/Payload
           cp -R local/build-ios/wwe2k17.app local/ipa/Payload/
           app=local/ipa/Payload/wwe2k17.app
+          # The driver finds this by name. Without it the game would freeze after a trip to the background.
+          xcrun dyld_info -exports "$app/$(/usr/libexec/PlistBuddy -c 'Print :CFBundleExecutable' "$app/Info.plist")" > local/exports.txt
+          grep rex_host_gpu_paused local/exports.txt
           /usr/libexec/PlistBuddy -c "Set :CFBundleVersion $GITHUB_RUN_NUMBER" "$app/Info.plist"
           codesign --force --sign - "$app"/Frameworks/*.dylib
           codesign --force --sign - --entitlements ios-app/App.entitlements "$app"

@@ -27,7 +27,7 @@ eval /usr/bin/c++ -x objective-c++ -fblocks $FLAGS -std=gnu++23 -I$D -I$SDK/incl
 # presenter in libxenia-ui-metal.a.
 xcrun -sdk iphoneos metal -mios-version-min=26.0 -I$XS/third_party/fxaa $D/fxaa.metal -o $OBJ/fxaa_metallib
 (cd $OBJ && xxd -i fxaa_metallib fxaa_metallib.h)
-patch -s -o $OBJ/metal_presenter.mm $XS/src/xenia/ui/metal/metal_presenter.mm $D/presenter-fxaa.patch
+patch -s -o $OBJ/metal_presenter.mm $XS/src/xenia/ui/metal/metal_presenter.mm $D/presenter.patch
 PRESENTER_FLAGS=$(python3 $D/flags.py $XB xenia-ui-metal metal_presenter.mm)
 eval /usr/bin/c++ $PRESENTER_FLAGS -I$D -c $OBJ/metal_presenter.mm -o $OBJ/metal_presenter.o
 eval /usr/bin/c++ -x objective-c++ -fblocks -I$D/shim $FLAGS -I$OBJ -Wno-error -c $D/fxaa.mm -o $OBJ/fxaa.o
@@ -37,8 +37,8 @@ eval /usr/bin/c++ -x objective-c++ -fblocks -I$D/shim $FLAGS -std=gnu++23 -I$SDK
 eval /usr/bin/c++ -x objective-c++ -fblocks -I$D/shim $FLAGS -std=gnu++23 -I$SDK/include -I$XS/third_party -Wno-error -c $D/texture_mods.mm -o $OBJ/texture_mods.o
 # XeniOS sources that call these. The objects replace those recompile.py made of the same sources.
 GPU_FLAGS=$(python3 $D/flags.py $XB xenia-gpu-metal metal_command_processor.cc)
-for f in command_processor:timing-command-processor transfer_encoder:timing-transfer-encoder \
-    texture_cache:texture-mods; do
+for f in command_processor:command-processor transfer_encoder:transfer-encoder \
+    texture_cache:texture-cache; do
   source=metal_${f%%:*}.cc
   patch -s -o $OBJ/$source $XS/src/xenia/gpu/metal/$source $D/${f##*:}.patch
   eval /usr/bin/c++ -I$D/shim $GPU_FLAGS -I$D -c $OBJ/$source -o $OBJ/xenia-gpu-metal__$source.o

@@ -1,14 +1,25 @@
 --- a/src/xenia/ui/metal/metal_presenter.mm
 +++ b/src/xenia/ui/metal/metal_presenter.mm
-@@ -26,6 +26,7 @@
+@@ -26,6 +26,8 @@
  #include "xenia/ui/shaders/bytecode/metal/guest_output_bilinear_dither_ps.h"
  #include "xenia/ui/shaders/bytecode/metal/guest_output_bilinear_ps.h"
  #include "xenia/ui/shaders/bytecode/metal/guest_output_triangle_strip_rect_vs.h"
 +#include "fxaa.h"
++#include "host_pause.h"
  #if !XE_PLATFORM_IOS
  #include "xenia/ui/surface_mac.h"
  #endif
-@@ -1630,6 +1631,11 @@
+@@ -354,6 +356,9 @@
+ }
+ 
+ Presenter::PaintResult MetalPresenter::PaintAndPresentImpl(bool execute_ui_drawers) {
++  if (host_pause::Paused()) {
++    return PaintResult::kNotPresented;
++  }
+   if (!metal_layer_) {
+     XELOGW("Metal PaintAndPresentImpl called without connected surface");
+     return PaintResult::kNotPresented;
+@@ -1630,6 +1635,11 @@
            (gamma_dest_texture.textureType == MTLTextureType2DArray)
                ? (id<MTLComputePipelineState>)copy_texture_convert_pipeline_2d_array_
                : (id<MTLComputePipelineState>)copy_texture_convert_pipeline_2d_;

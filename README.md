@@ -132,7 +132,7 @@ The app expects the finished `.dylib` files in `local/rexglue-source/out/ios-arm
 
 ### 3. Build the Metal driver
 
-The driver compiles the XeniOS graphics sources, unmodified except for a few places: the presenter, for FXAA ([presenter-fxaa.patch](metal-driver/presenter-fxaa.patch)); the encoding of render passes, for timing them; and the texture cache, for mods ([texture-mods.patch](metal-driver/texture-mods.patch)), against the stand-in headers in [metal-driver/shim](metal-driver/shim) and links XeniOS's own static libraries. Build XeniOS for iOS first, following its instructions, with Ninja in Release mode. This project was built against XeniOS commit `0761cac`. That commit is not in the public repository; the GitHub build uses `f91acfe15`.
+The driver compiles the XeniOS graphics sources, unmodified except for a few places: the presenter, for FXAA and for not drawing while the app is away ([presenter.patch](metal-driver/presenter.patch)); the command processor, which times render passes and waits while the app is away ([host_pause.h](metal-driver/host_pause.h)); and the texture cache, for mods ([texture-cache.patch](metal-driver/texture-cache.patch)), against the stand-in headers in [metal-driver/shim](metal-driver/shim) and links XeniOS's own static libraries. Build XeniOS for iOS first, following its instructions, with Ninja in Release mode. This project was built against XeniOS commit `0761cac`. That commit is not in the public repository; the GitHub build uses `f91acfe15`.
 
 ```sh
 XENIOS_SOURCE='/path/to/XeniOS' \
