@@ -27,14 +27,13 @@ patch -s -o $OBJ/metal_presenter.mm $XS/src/xenia/ui/metal/metal_presenter.mm $D
 PRESENTER_FLAGS=$(python3 $D/flags.py $XB xenia-ui-metal metal_presenter.mm)
 eval /usr/bin/c++ $PRESENTER_FLAGS -I$D -c $OBJ/metal_presenter.mm -o $OBJ/metal_presenter.o
 eval /usr/bin/c++ -x objective-c++ -fblocks -I$D/shim $FLAGS -I$OBJ -Wno-error -c $D/fxaa.mm -o $OBJ/fxaa.o
-# Timing of the render passes.
+# Timing of the GPU passes.
 eval /usr/bin/c++ -x objective-c++ -fblocks -I$D/shim $FLAGS -std=gnu++23 -I$SDK/include -Wno-error -c $D/pass_timing.mm -o $OBJ/pass_timing.o
 # The player's own pictures in place of the game's textures.
 eval /usr/bin/c++ -x objective-c++ -fblocks -I$D/shim $FLAGS -std=gnu++23 -I$SDK/include -I$XS/third_party -Wno-error -c $D/texture_mods.mm -o $OBJ/texture_mods.o
 # XeniOS sources that call these. The objects replace those recompile.py made of the same sources.
 GPU_FLAGS=$(python3 $D/flags.py $XB xenia-gpu-metal metal_command_processor.cc)
-for f in command_processor:command-processor transfer_encoder:transfer-encoder \
-    texture_cache:texture-cache; do
+for f in command_processor:command-processor texture_cache:texture-cache; do
   source=metal_${f%%:*}.cc
   patch -s -o $OBJ/$source $XS/src/xenia/gpu/metal/$source $D/${f##*:}.patch
   eval /usr/bin/c++ -I$D/shim $GPU_FLAGS -I$D -c $OBJ/$source -o $OBJ/xenia-gpu-metal__$source.o

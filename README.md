@@ -239,7 +239,7 @@ Tap **แก้ไข** (Edit) to drag individual controls, then **เสร็�
 
 Measured on an iPhone Duo with the direct Metal driver. The driver writes one line to `Documents/logs` for every 300 frames the game presents, which is a 5-second window at 60 FPS, with the frame rate, the longest frame, the share of time the GPU was busy, the busiest threads and the phone's thermal state. The figures below come from those lines.
 
-With each of those lines the driver also lists the costliest render passes of one frame, timed with the GPU's own timestamps ([pass_timing.mm](metal-driver/pass_timing.mm)): size, samples and formats, how many there were, and their share of the frame.
+With each of those lines the driver also times every GPU pass of one frame with the GPU's own timestamps ([pass_timing.mm](metal-driver/pass_timing.mm)). It writes how much of the frame went to drawing, to compute and copies, and to nothing, then the costliest kinds of pass: vertex (or compute) and fragment time, how many there were, the function that started them, and a render pass's size, samples and formats.
 
 **iPhone 14 Pro Max, 19 minutes in all, 12 of them a match.** The menus ran at 60.0 FPS with the GPU 9–34% busy. The match ran at 37–55 FPS with the GPU 84–97% busy at thermal state 2, so on this phone the GPU sets the speed. With no shader store in the app, the first match load had pauses of up to 1.7 s while shaders were compiled. The app stayed under 2 GB and did not crash.
 

@@ -1,17 +1,17 @@
-// Where a frame's GPU time goes: times the render passes of one frame in every report period with
-// the GPU's own timestamps, and writes the costliest kinds to the log. Used by the renderer's
-// command thread only. Passes are MTLRenderPassDescriptor objects.
+// Where a frame's GPU time goes: times every render, compute and blit pass of one frame in each
+// report period with the GPU's own timestamps, and writes the costliest kinds to the log. Passes are
+// caught where a command buffer starts them, so the renderer, the presenter and what the presenter
+// calls are all in it.
 
 #pragma once
 
 namespace pass_timing {
 
-// Around the creation of a pass's encoder. `rows` is how far down the draw that begins it reaches,
-// 0 if not known.
-void Attach(void* pass, unsigned rows);
-void Detach(void* pass);
+// With any id<MTLCommandBuffer>, before its first pass. Only the first call does anything.
+void Watch(void* command_buffer);
 
-// At every presented frame. With `report`, writes what the last timed frame took and times the next.
+// At every presented frame, on the renderer's command thread. With `report`, writes what the last
+// timed frame took and times the next.
 void OnFrame(bool report);
 
 }  // namespace pass_timing

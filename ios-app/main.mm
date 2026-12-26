@@ -117,6 +117,7 @@ int main(int argc, char** argv) {
     AppLogGame();
     AppLog(@"starting the game:%s", chosen.c_str());
     AppLog(@"Metal options: %s", metalOptions ? metalOptions : "none");
+    AppLog(@"picture: %@", PictureSummary());
     {
       const auto start = std::chrono::steady_clock::now();
       g_shader_store_seeding = shader_store::SeedFromBundle();

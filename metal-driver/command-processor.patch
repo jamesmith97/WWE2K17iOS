@@ -21,18 +21,15 @@
      XELOGW(
          "Metal: a CPU access of resolve output at 0x{:08X} waited {} ms for "
          "submission {} (completed {}) and goes ahead without it",
-@@ -5159,8 +5164,10 @@
-     ResetMslRenderEncoderStateCache();
-     // Note: renderCommandEncoder() returns an autoreleased object, we must
-     // retain it.
-+    pass_timing::Attach(pass_descriptor, GetDrawScissorBottom());
-     current_render_encoder_ =
-         current_command_buffer_->renderCommandEncoder(pass_descriptor);
-+    pass_timing::Detach(pass_descriptor);
-     if (!current_render_encoder_) {
-       if (clear_quad_dontcare_mask) {
-         render_target_cache_->RestoreClearQuadLoadActions(
-@@ -5385,6 +5392,10 @@
+@@ -4581,6 +4586,7 @@
+     return nullptr;
+   }
+   current_command_buffer_->retain();
++  pass_timing::Watch(current_command_buffer_);
+   if (debug_labels_) {
+     current_command_buffer_->setLabel(
+         NS::String::string("XeniaCommandBuffer", NS::UTF8StringEncoding));
+@@ -5385,6 +5391,10 @@
  }
  
  void MetalCommandProcessor::EndCommandBuffer(CommandBufferKind next_kind) {
@@ -43,7 +40,7 @@
    // Before the commit: export output of this command buffer goes under the
    // read watch while its owners can still name this submission.
    FlushMemexportWatchRanges();
-@@ -6009,7 +6020,7 @@
+@@ -6009,7 +6019,7 @@
  }
  
  #define COMMAND_PROCESSOR MetalCommandProcessor
