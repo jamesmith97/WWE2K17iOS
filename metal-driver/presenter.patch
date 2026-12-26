@@ -1,15 +1,16 @@
 --- a/src/xenia/ui/metal/metal_presenter.mm
 +++ b/src/xenia/ui/metal/metal_presenter.mm
-@@ -26,6 +26,8 @@
+@@ -26,6 +26,9 @@
  #include "xenia/ui/shaders/bytecode/metal/guest_output_bilinear_dither_ps.h"
  #include "xenia/ui/shaders/bytecode/metal/guest_output_bilinear_ps.h"
  #include "xenia/ui/shaders/bytecode/metal/guest_output_triangle_strip_rect_vs.h"
 +#include "fxaa.h"
 +#include "host_pause.h"
++#include "sharp_upscale.h"
  #if !XE_PLATFORM_IOS
  #include "xenia/ui/surface_mac.h"
  #endif
-@@ -354,6 +356,9 @@
+@@ -354,6 +357,9 @@
  }
  
  Presenter::PaintResult MetalPresenter::PaintAndPresentImpl(bool execute_ui_drawers) {
@@ -19,7 +20,23 @@
    if (!metal_layer_) {
      XELOGW("Metal PaintAndPresentImpl called without connected surface");
      return PaintResult::kNotPresented;
-@@ -1630,6 +1635,11 @@
+@@ -628,8 +634,13 @@
+     scissor.height = drawable_height;
+     [render_encoder setScissorRect:scissor];
+ 
+-    [render_encoder setRenderPipelineState:use_dither ? guest_output_pipeline_bilinear_dither_
+-                                                      : guest_output_pipeline_bilinear_];
++    id sharp = SharpUpscalePipeline((__bridge id<MTLDevice>)device_,
++                                    uint32_t(drawable_texture.pixelFormat), paint_texture.width,
++                                    drawable_width);
++    [render_encoder
++        setRenderPipelineState:sharp        ? (id<MTLRenderPipelineState>)sharp
++                               : use_dither ? guest_output_pipeline_bilinear_dither_
++                                            : guest_output_pipeline_bilinear_];
+     [render_encoder setVertexBytes:&constants length:sizeof(constants) atIndex:0];
+     [render_encoder setFragmentBytes:&fragment_constants
+                               length:sizeof(fragment_constants)
+@@ -1630,6 +1641,11 @@
            (gamma_dest_texture.textureType == MTLTextureType2DArray)
                ? (id<MTLComputePipelineState>)copy_texture_convert_pipeline_2d_array_
                : (id<MTLComputePipelineState>)copy_texture_convert_pipeline_2d_;

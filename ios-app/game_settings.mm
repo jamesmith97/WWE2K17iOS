@@ -83,8 +83,9 @@ const Choice* SavedChoice(const GraphicsOption& option) {
 }  // namespace
 
 namespace {
-// The game always draws at 720p. The larger outputs are made from that picture with MetalFX.
-constexpr NSInteger kPictureQualities = 3;
+// The game always draws at 720p. The larger outputs are made from that picture with a sharp filter,
+// or with MetalFX, which took about 3.5 ms of each frame on an iPhone 14 Pro Max.
+constexpr NSInteger kPictureQualities = 4;
 NSString* const kPictureQualityPreference = @"PictureQuality";
 
 NSInteger PictureQuality() {
@@ -94,7 +95,7 @@ NSInteger PictureQuality() {
 
 UISegmentedControl* PictureQualityControl() {
   UISegmentedControl* control = [[UISegmentedControl alloc]
-      initWithItems:@[@"720p ดั้งเดิม", @"720p → 1080p", @"720p → เต็มจอ"]];
+      initWithItems:@[@"720p", @"1080p", @"เต็มจอ", @"MetalFX"]];
   control.selectedSegmentIndex = PictureQuality();
   [control addAction:[UIAction actionWithHandler:^(UIAction* action) {
     [NSUserDefaults.standardUserDefaults
@@ -120,7 +121,7 @@ UISwitch* FxaaControl() {
 
 UILabel* PictureQualityHelp() {
   UILabel* label = [UILabel new];
-  label.text = @"เกมวาดภาพที่ 720p เสมอ สองแบบหลังขยายให้คมด้วย MetalFX ซึ่งเป็นตัวขยายภาพของ Apple แบบเดียวกับ FSR ยิ่งละเอียดเครื่องยิ่งร้อน";
+  label.text = @"เกมวาดภาพที่ 720p เสมอ แบบ 1080p และเต็มจอขยายภาพให้คมโดยแทบไม่กินแรงเครื่อง ส่วน MetalFX ขยายเต็มจอด้วยตัวขยายภาพของ Apple แต่เฟรมเรตลดลง";
   label.font = [UIFont preferredFontForTextStyle:UIFontTextStyleFootnote];
   label.textColor = UIColor.secondaryLabelColor;
   label.numberOfLines = 0;
@@ -193,13 +194,14 @@ NSString* PictureSummary() {
   if (!UsesMetalDriver()) {
     return @"720p";
   }
-  static NSString* const kNames[] = {@"720p", @"720p → 1080p", @"720p → เต็มจอ"};
+  static NSString* const kNames[] = {@"720p", @"720p → 1080p", @"720p → เต็มจอ",
+                                      @"720p → เต็มจอ (MetalFX)"};
   const BOOL fxaa = [NSUserDefaults.standardUserDefaults boolForKey:kFxaaPreference];
   return [kNames[PictureQuality()] stringByAppendingString:fxaa ? @" + FXAA" : @""];
 }
 
 void ApplyPictureQuality() {
-  const auto setOutput = MetalFunction<bool (*)(uint32_t, bool)>("RexMetalSetOutput");
+  const auto setOutput = MetalFunction<bool (*)(uint32_t, uint32_t)>("RexMetalSetOutput");
   if (!setOutput) {
     return;
   }
@@ -207,12 +209,12 @@ void ApplyPictureQuality() {
   uint32_t height = 720;
   if (quality == 1) {
     height = 1080;
-  } else if (quality == 2) {
-    // The screen's short side, up to twice the game's height, as far as MetalFX looks good.
+  } else if (quality >= 2) {
+    // The screen's short side, up to twice the game's height, as far as the picture gains from it.
     const CGSize screen = UIScreen.mainScreen.nativeBounds.size;
     height = std::clamp<uint32_t>(uint32_t(std::min(screen.width, screen.height)), 720, 1440);
   }
-  setOutput(height, quality != 0);
+  setOutput(height, quality == 3 ? 2 : quality != 0);
   if (const auto setFxaa = MetalFunction<void (*)(bool)>("RexMetalSetFxaa")) {
     setFxaa([NSUserDefaults.standardUserDefaults boolForKey:kFxaaPreference]);
   }

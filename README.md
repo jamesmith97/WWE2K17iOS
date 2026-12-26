@@ -132,7 +132,7 @@ The app expects the finished `.dylib` files in `local/rexglue-source/out/ios-arm
 
 ### 3. Build the Metal driver
 
-The driver compiles the XeniOS graphics sources, unmodified except for a few places: the presenter, for FXAA and for not drawing while the app is away ([presenter.patch](metal-driver/presenter.patch)); the command processor, which times render passes and waits while the app is away ([host_pause.h](metal-driver/host_pause.h)); and the texture cache, for mods ([texture-cache.patch](metal-driver/texture-cache.patch)), against the stand-in headers in [metal-driver/shim](metal-driver/shim) and links XeniOS's own static libraries. Build XeniOS for iOS first, following its instructions, with Ninja in Release mode. This project was built against XeniOS commit `0761cac`. That commit is not in the public repository; the GitHub build uses `f91acfe15`.
+The driver compiles the XeniOS graphics sources, unmodified except for a few places: the presenter, for FXAA, for sharp upscaling and for not drawing while the app is away ([presenter.patch](metal-driver/presenter.patch)); the command processor, which times render passes and waits while the app is away ([host_pause.h](metal-driver/host_pause.h)); and the texture cache, for mods ([texture-cache.patch](metal-driver/texture-cache.patch)), against the stand-in headers in [metal-driver/shim](metal-driver/shim) and links XeniOS's own static libraries. Build XeniOS for iOS first, following its instructions, with Ninja in Release mode. This project was built against XeniOS commit `0761cac`. That commit is not in the public repository; the GitHub build uses `f91acfe15`.
 
 ```sh
 XENIOS_SOURCE='/path/to/XeniOS' \
@@ -221,7 +221,7 @@ Tap **แก้ไข** (Edit) to drag individual controls, then **เสร็�
 
 [tests/touch_layout_test.cpp](tests/touch_layout_test.cpp) checks the default layout on a range of screen sizes and runs on any machine with a C++20 compiler; its first lines give the command.
 
-**Picture quality.** The game draws at 720p. **ความละเอียดภาพ** in Settings shows that as it is, or enlarges it to 1080p or to the screen's own resolution with MetalFX spatial upscaling. **ลบรอยหยัก (FXAA)** smooths edges in the 720p picture before that. Both change at once.
+**Picture quality.** The game draws at 720p. **ความละเอียดภาพ** in Settings shows that as it is, or enlarges it to 1080p or to the screen's own resolution with a sharp bicubic filter ([sharp_upscale.metal](metal-driver/sharp_upscale.metal)), in the pass that draws to the screen anyway. The last choice enlarges it to the screen with MetalFX spatial upscaling, which took about 3.5 ms of a 23 ms frame on an iPhone 14 Pro Max. **ลบรอยหยัก (FXAA)** smooths edges in the 720p picture before that. Both change at once.
 
 **Device settings.** On its first launch the app picks the picture settings for the iPhone model ([device_profile.h](ios-app/device_profile.h)): 720p without extras on A13 and A14 (iPhone 11 and 12), 1080p on A15 to A18, the screen's resolution on A19 and later, with FXAA from A17 Pro up. Phones with 4 GB of memory also keep fewer textures loaded. **ใช้ค่าแนะนำ** in the launcher's settings brings these back. The choices are estimates: only the iPhone Duo's speed has been measured.
 

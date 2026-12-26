@@ -55,6 +55,7 @@
 #include "xenia/ui/ui_drawer.h"
 
 #include "fxaa.h"
+#include "sharp_upscale.h"
 #include "imgui_overlay.h"
 #include "pass_timing.h"
 #if TARGET_OS_IPHONE
@@ -478,10 +479,11 @@ class MetalDriver final : public rex::gpu::IXenosGraphicsDriver {
     return true;
   }
 
-  // UI thread. The presenter upscales with MetalFX when the output is larger than the picture.
-  void SetOutput(uint32_t height, bool upscale) {
+  // UI thread. How the presenter enlarges the picture when the output is larger.
+  void SetOutput(uint32_t height, uint32_t upscaler) {
     g_output_height.store(height, std::memory_order_relaxed);
-    cvars::metal_presenter_use_metalfx = upscale;
+    SetSharpUpscale(upscaler == 1);
+    cvars::metal_presenter_use_metalfx = upscaler == 2;
     if (window_) {
       window_->RefreshSurfaceSize();
     }
@@ -752,15 +754,16 @@ extern "C" __attribute__((visibility("default"))) bool RexMetalSetFillDisplay(bo
   return true;
 }
 
-// Lines of the picture sent to the screen, and whether MetalFX makes them from the game's own.
+// Lines of the picture sent to the screen, and what makes them from the game's own: 0 the screen's
+// plain filter, 1 the sharp one, 2 MetalFX.
 // UI thread only. False when no Metal driver is running.
 extern "C" __attribute__((visibility("default"))) bool RexMetalSetOutput(uint32_t height,
-                                                                         bool upscale) {
+                                                                         uint32_t upscaler) {
   hosted::metal::MetalDriver* driver = hosted::metal::MetalDriver::Current();
   if (!driver) {
     return false;
   }
-  driver->SetOutput(height, upscale);
+  driver->SetOutput(height, upscaler);
   return true;
 }
 
