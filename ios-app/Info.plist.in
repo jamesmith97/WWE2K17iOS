@@ -32,6 +32,8 @@ ${wwe2k17_icon_info}
         <integer>1</integer>
         <integer>2</integer>
     </array>
+    <key>CADisableMinimumFrameDurationOnPhone</key>
+    <true/>
     <key>UIFileSharingEnabled</key>
     <true/>
     <key>LSSupportsOpeningDocumentsInPlace</key>
