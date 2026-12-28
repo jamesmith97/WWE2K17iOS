@@ -16,6 +16,7 @@
 #include <cstring>
 #include <map>
 #include <mutex>
+#include <optional>
 #include <string>
 #include <unordered_map>
 #include <unordered_set>
@@ -23,6 +24,8 @@
 #include <vector>
 
 #include <rex/logging/log_category.h>
+
+#include "packed_picture.h"
 
 #pragma clang diagnostic push
 #pragma clang diagnostic ignored "-Weverything"
@@ -55,15 +58,19 @@ constexpr size_t kDumpBacklog = 256 << 20;
 // Left for the game when a picture loads, and how long the GPU may still use one after its last use.
 constexpr size_t kFreeMemory = 700 << 20;
 constexpr CFTimeInterval kKeepSeconds = 2;
+// What must be free besides for a picture that is not compressed yet.
+constexpr size_t kPlainFreeMemory = 300 << 20;
 // Pictures no texture uses stay, up to this many bytes and while this much memory is left: the game
 // drops and loads the same textures again within a match.
-constexpr size_t kIdleBytes = 600 << 20;
+constexpr size_t kIdleBytes = 128 << 20;
 constexpr size_t kIdleFreeMemory = 1100 << 20;
+// What the compressed pictures may take in storage, and what must stay free there.
+constexpr uint64_t kStoredBytes = uint64_t(2) << 30;
+constexpr uint64_t kFreeStorage = uint64_t(3) << 29;
 
 struct Replacement {
   enum class State { kFile, kLoading, kReady, kFailed };
   std::string path;
-  bool bgra = false;
   State state = State::kFile;
   id<MTLTexture> texture = nil;
   unsigned users = 0;
@@ -94,10 +101,12 @@ struct State {
   std::vector<Replacement*> idle;  // Loaded, but in no texture's place. Oldest first.
   size_t idleBytes = 0;
   std::string dumpFolder;
+  NSString* packedFolder = nil;
   std::unordered_set<uint64_t> dumped;
   id<MTLDevice> device = nil;
   std::array<dispatch_queue_t, 2> loading{};  // Used in turn.
   size_t nextLoading = 0;
+  dispatch_queue_t packing = nullptr;
   dispatch_queue_t dumping = nullptr;
 
   std::atomic<size_t> dumpBacklog{0};
@@ -108,6 +117,7 @@ struct State {
   std::atomic<unsigned> waiting{0};
   std::atomic<uint64_t> loaded{0};
   std::atomic<uint64_t> loadedBytes{0};
+  std::atomic<uint64_t> heldBytes{0};
 };
 
 // The hash a file's name begins with, or false.
@@ -122,6 +132,40 @@ bool HashOf(NSString* name, uint64_t* hash) {
   }
   *hash = std::strtoull(digits.c_str(), nullptr, 16);
   return true;
+}
+
+// Removes the compressed pictures unused for longest where they take more than their share.
+void TrimPacked(NSString* folder) {
+  NSArray<NSURLResourceKey>* keys = @[ NSURLContentModificationDateKey, NSURLFileSizeKey ];
+  NSArray<NSURL*>* files =
+      [NSFileManager.defaultManager contentsOfDirectoryAtURL:[NSURL fileURLWithPath:folder]
+                                  includingPropertiesForKeys:keys
+                                                     options:0
+                                                       error:nil];
+  uint64_t total = 0;
+  struct Kept {
+    double used;
+    uint64_t size;
+    NSURL* file;
+  };
+  std::vector<Kept> kept;
+  for (NSURL* file in files) {
+    NSDictionary<NSURLResourceKey, id>* values = [file resourceValuesForKeys:keys error:nil];
+    kept.push_back({[values[NSURLContentModificationDateKey] timeIntervalSince1970],
+                    [values[NSURLFileSizeKey] unsignedLongLongValue], file});
+    total += kept.back().size;
+  }
+  REXLOG_INFO("Mods: {} compressed pictures kept, {} MB", kept.size(), total >> 20);
+  std::sort(kept.begin(), kept.end(),
+            [](const Kept& a, const Kept& b) { return a.used < b.used; });
+  for (const Kept& oldest : kept) {
+    if (total <= kStoredBytes) {
+      break;
+    }
+    if ([NSFileManager.defaultManager removeItemAtURL:oldest.file error:nil]) {
+      total -= oldest.size;
+    }
+  }
 }
 
 State* Create() {
@@ -177,6 +221,22 @@ State* Create() {
     state->dumping = dispatch_queue_create(
         "texture dump",
         dispatch_queue_attr_make_with_qos_class(DISPATCH_QUEUE_SERIAL, QOS_CLASS_UTILITY, 0));
+    state->packing = dispatch_queue_create(
+        "texture packing",
+        dispatch_queue_attr_make_with_qos_class(DISPATCH_QUEUE_SERIAL, QOS_CLASS_UTILITY, 0));
+    // iOS may empty this folder. The pictures in it are made again from the mods.
+    state->packedFolder = [[NSSearchPathForDirectoriesInDomains(NSCachesDirectory, NSUserDomainMask,
+                                                                YES).firstObject
+        stringByAppendingPathComponent:@"ModPictures"] retain];
+    [NSFileManager.defaultManager createDirectoryAtPath:state->packedFolder
+                            withIntermediateDirectories:YES
+                                             attributes:nil
+                                                  error:nil];
+    dispatch_async(state->packing, ^{
+      @autoreleasepool {
+        TrimPacked(state->packedFolder);
+      }
+    });
     return state;
   }
 }
@@ -194,15 +254,8 @@ bool HasMemoryFor(size_t bytes) {
 #endif
 }
 
-// The picture with all its mip levels, owned by the caller, or nil.
-id<MTLTexture> Load(id<MTLDevice> device, const std::string& path, bool bgra) {
-  NSData* file = [NSData dataWithContentsOfFile:[NSString stringWithUTF8String:path.c_str()]
-                                        options:NSDataReadingMappedIfSafe
-                                          error:nil];
-  if (!file.length || file.length > INT32_MAX) {
-    REXLOG_WARN("Mods: cannot read {}", path);
-    return nil;
-  }
+// The picture of a mod, or nothing.
+std::optional<Picture> Read(const std::string& path, NSData* file, bool bgra) {
   const auto* bytes = static_cast<const uint8_t*>(file.bytes);
   Picture picture;
   int width = 0, height = 0, channels = 0;
@@ -216,14 +269,7 @@ id<MTLTexture> Load(id<MTLDevice> device, const std::string& path, bool bgra) {
     stbi_image_free(pixels);
   } else {
     REXLOG_WARN("Mods: not a picture this can use (4096x4096 at most, DDS without BC7): {}", path);
-    return nil;
-  }
-  while (!HasMemoryFor(picture.rgba.size() * 4 / 3)) {
-    if (picture.width < 256 || picture.height < 256) {
-      REXLOG_WARN("Mods: no memory left for {}", path);
-      return nil;
-    }
-    picture = texture_files::Halve(picture);
+    return std::nullopt;
   }
   if (bgra) {
     // The game's own texture has its red and blue this way round, which its views undo.
@@ -231,44 +277,164 @@ id<MTLTexture> Load(id<MTLDevice> device, const std::string& path, bool bgra) {
       std::swap(picture.rgba[i], picture.rgba[i + 2]);
     }
   }
+  return picture;
+}
+
+bool HasStorageFor(NSString* folder, size_t bytes) {
+  NSDictionary* values = [NSFileManager.defaultManager attributesOfFileSystemForPath:folder
+                                                                               error:nil];
+  return [values[NSFileSystemFreeSize] unsignedLongLongValue] > kFreeStorage + bytes;
+}
+
+// Where the compressed picture of a mod is kept.
+NSString* PackedPath(const std::string& path, bool bgra, NSString* folder) {
+  NSString* source = [NSString stringWithUTF8String:path.c_str()];
+  NSDictionary* attributes = [NSFileManager.defaultManager attributesOfItemAtPath:source error:nil];
+  // Another picture under the same name has another size or time.
+  NSString* name = [NSString
+      stringWithFormat:@"%@-%llx-%llx%@.wpk", [source.lastPathComponent substringToIndex:16],
+                       attributes.fileSize,
+                       (long long)(attributes.fileModificationDate.timeIntervalSince1970 * 1000),
+                       bgra ? @"-b" : @""];
+  return [folder stringByAppendingPathComponent:name];
+}
+
+std::optional<Picture> ReadFile(const std::string& path, bool bgra) {
+  NSData* file = [NSData dataWithContentsOfFile:[NSString stringWithUTF8String:path.c_str()]
+                                        options:NSDataReadingMappedIfSafe
+                                          error:nil];
+  if (!file.length || file.length > INT32_MAX) {
+    REXLOG_WARN("Mods: cannot read {}", path);
+    return std::nullopt;
+  }
+  return Read(path, file, bgra);
+}
+
+id<MTLTexture> NewTexture(id<MTLDevice> device, MTLPixelFormat format, uint32_t width,
+                          uint32_t height, NSUInteger levels) {
   MTLTextureDescriptor* descriptor = [MTLTextureDescriptor new];
   descriptor.textureType = MTLTextureType2DArray;
-  descriptor.pixelFormat = MTLPixelFormatRGBA8Unorm;
-  descriptor.width = picture.width;
-  descriptor.height = picture.height;
-  descriptor.mipmapLevelCount =
-      32 - __builtin_clz(std::max(picture.width, picture.height));
+  descriptor.pixelFormat = format;
+  descriptor.width = width;
+  descriptor.height = height;
+  descriptor.mipmapLevelCount = levels;
   descriptor.usage = MTLTextureUsageShaderRead;
   descriptor.storageMode = MTLStorageModeShared;
   id<MTLTexture> texture = [device newTextureWithDescriptor:descriptor];
   [descriptor release];
+  return texture;
+}
+
+// The picture as it is, owned by the caller, or nil if it cannot be used or memory is short.
+id<MTLTexture> LoadPlain(id<MTLDevice> device, const std::string& path, bool bgra) {
+  auto picture = ReadFile(path, bgra);
+  if (!picture || !HasMemoryFor(picture->rgba.size() * 4 / 3 + kPlainFreeMemory)) {
+    return nil;
+  }
+  id<MTLTexture> texture =
+      NewTexture(device, MTLPixelFormatRGBA8Unorm, picture->width, picture->height,
+                 32 - __builtin_clz(std::max(picture->width, picture->height)));
   for (NSUInteger level = 0; level < texture.mipmapLevelCount; ++level) {
     if (level) {
-      picture = texture_files::Halve(picture);
+      picture = texture_files::Halve(*picture);
     }
-    [texture replaceRegion:MTLRegionMake2D(0, 0, picture.width, picture.height)
+    [texture replaceRegion:MTLRegionMake2D(0, 0, picture->width, picture->height)
                mipmapLevel:level
                      slice:0
-                 withBytes:picture.rgba.data()
-               bytesPerRow:picture.width * 4
+                 withBytes:picture->rgba.data()
+               bytesPerRow:picture->width * 4
              bytesPerImage:0];
   }
   return texture;
 }
 
+// A compressed picture with all its levels, owned by the caller, or nil.
+id<MTLTexture> LoadPacked(id<MTLDevice> device, const std::string& path, const uint8_t* bytes,
+                          size_t size) {
+  const auto levels = packed_picture::Unpack(bytes, size);
+  if (!levels) {
+    return nil;
+  }
+  // Short of memory, the picture does without its largest levels.
+  size_t first = 0;
+  while (!HasMemoryFor((*levels)[first].size * 4 / 3)) {
+    if ((*levels)[first].width < 256 || (*levels)[first].height < 256) {
+      REXLOG_WARN("Mods: no memory left for {}", path);
+      return nil;
+    }
+    ++first;
+  }
+  id<MTLTexture> texture =
+      NewTexture(device, MTLPixelFormatASTC_4x4_LDR, (*levels)[first].width,
+                 (*levels)[first].height, levels->size() - first);
+  for (NSUInteger i = 0; i < texture.mipmapLevelCount; ++i) {
+    const packed_picture::Level& level = (*levels)[first + i];
+    [texture replaceRegion:MTLRegionMake2D(0, 0, level.width, level.height)
+               mipmapLevel:i
+                     slice:0
+                 withBytes:level.data
+               bytesPerRow:level.rowBytes
+             bytesPerImage:0];
+  }
+  return texture;
+}
+
+void Finish(State* state, Replacement* replacement, id<MTLTexture> texture) {
+  std::lock_guard lock(state->mutex);
+  state->finished.push_back({replacement, texture});
+  state->anyFinished.store(true, std::memory_order_release);
+}
+
+// Compresses a picture, keeps it for the next time, and has it take the plain one's place.
+void StartPacking(State* state, Replacement* replacement, bool bgra) {
+  dispatch_async(state->packing, ^{
+    @autoreleasepool {
+      const std::string& path = replacement->path;
+      std::vector<uint8_t> bytes;
+      if (auto picture = ReadFile(path, bgra)) {
+        bytes = packed_picture::Pack(std::move(*picture));
+        if (bytes.empty()) {
+          REXLOG_WARN("Mods: cannot compress {}", path);
+        }
+      }
+      if (!bytes.empty() && HasStorageFor(state->packedFolder, bytes.size())) {
+        [[NSData dataWithBytesNoCopy:bytes.data() length:bytes.size() freeWhenDone:NO]
+            writeToFile:PackedPath(path, bgra, state->packedFolder)
+             atomically:YES];
+      }
+      Finish(state, replacement, LoadPacked(state->device, path, bytes.data(), bytes.size()));
+    }
+  });
+}
+
 void StartLoading(State* state, Replacement* replacement, bool bgra) {
   replacement->state = Replacement::State::kLoading;
-  replacement->bgra = bgra;
   ++state->waiting;
   dispatch_async(state->loading[state->nextLoading++ % state->loading.size()], ^{
     @autoreleasepool {
-      id<MTLTexture> texture = Load(state->device, replacement->path, replacement->bgra);
+      NSString* kept = PackedPath(replacement->path, bgra, state->packedFolder);
+      NSData* packed = [NSData dataWithContentsOfFile:kept
+                                              options:NSDataReadingMappedAlways
+                                                error:nil];
+      id<MTLTexture> texture =
+          LoadPacked(state->device, replacement->path, static_cast<const uint8_t*>(packed.bytes),
+                     packed.length);
+      if (texture) {
+        [NSFileManager.defaultManager setAttributes:@{NSFileModificationDate : [NSDate date]}
+                                       ofItemAtPath:kept
+                                              error:nil];
+        Finish(state, replacement, texture);
+      } else {
+        // The first time the plain picture shows at once, as compressing takes seconds.
+        texture = LoadPlain(state->device, replacement->path, bgra);
+        if (texture) {
+          Finish(state, replacement, texture);
+        }
+        StartPacking(state, replacement, bgra);
+      }
       --state->waiting;
       ++state->loaded;
       state->loadedBytes += texture.allocatedSize;
-      std::lock_guard lock(state->mutex);
-      state->finished.push_back({replacement, texture});
-      state->anyFinished.store(true, std::memory_order_release);
     }
   });
 }
@@ -407,6 +573,8 @@ bool Poll() {
   State* state = Current();
   if (!state->retired.empty() &&
       CACurrentMediaTime() - state->retired.front().at > kKeepSeconds) {
+    // The first is the picture itself, the others are views of it.
+    state->heldBytes -= state->retired.front().textures.front().allocatedSize;
     for (id<MTLTexture> texture : state->retired.front().textures) {
       [texture release];
     }
@@ -423,17 +591,36 @@ bool Poll() {
   }
   bool changed = false;
   for (const Finished& item : finished) {
+    Replacement* replacement = item.replacement;
     if (!item.texture) {
-      item.replacement->state = Replacement::State::kFailed;
-    } else {
-      item.replacement->texture = item.texture;
-      item.replacement->state = Replacement::State::kReady;
-      if (item.replacement->users) {
-        changed = true;
-      } else {
-        // The game was done with the texture first.
-        Keep(state, item.replacement);
+      if (!replacement->texture && replacement->state == Replacement::State::kLoading) {
+        replacement->state = Replacement::State::kFailed;
       }
+      continue;
+    }
+    const bool packed = item.texture.pixelFormat == MTLPixelFormatASTC_4x4_LDR;
+    if (replacement->state == Replacement::State::kFile ||
+        (replacement->texture &&
+         (!packed || replacement->texture.pixelFormat == MTLPixelFormatASTC_4x4_LDR))) {
+      // The compressed picture came after the plain one was given up, or two of a kind.
+      [item.texture release];
+      continue;
+    }
+    if (replacement->texture) {
+      if (!replacement->users) {
+        std::erase(state->idle, replacement);
+        state->idleBytes -= replacement->texture.allocatedSize;
+      }
+      Retire(state, replacement);
+    }
+    replacement->texture = item.texture;
+    replacement->state = Replacement::State::kReady;
+    state->heldBytes += item.texture.allocatedSize;
+    if (replacement->users) {
+      changed = true;
+    } else {
+      // The game was done with the texture first.
+      Keep(state, replacement);
     }
   }
   return changed;
@@ -441,7 +628,7 @@ bool Poll() {
 
 Loads Counted() {
   State* state = Current();
-  return state ? Loads{state->loaded, state->loadedBytes, state->waiting} : Loads{};
+  return state ? Loads{state->loaded, state->loadedBytes, state->waiting, state->heldBytes} : Loads{};
 }
 
 void* View(const void* texture, const uint8_t* swizzle) {

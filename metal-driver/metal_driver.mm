@@ -62,6 +62,7 @@
 #include "sharp_upscale.h"
 #include "imgui_overlay.h"
 #include "pass_timing.h"
+#include "memory_use.h"
 #include "stall_trace.h"
 #include "texture_mods.h"
 #if TARGET_OS_IPHONE
@@ -466,6 +467,7 @@ void OnGuestOutputRefreshed() {
                 double(busy_ns - last_busy_ns) * 1e-9 * scale, wait_seconds * scale,
                 compiled - last_compiled, int(NSProcessInfo.processInfo.thermalState));
     ReportThreadTime(seconds);
+    memory_use::Report();
     // Shaders saved by earlier runs are rebuilt in the background after launch; until that is
     // done, a draw can still wait on one of them.
     const auto stored = xe::gpu::metal::SampleCompileActivity();

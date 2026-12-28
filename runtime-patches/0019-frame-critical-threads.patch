@@ -1,0 +1,148 @@
+diff --git a/include/rex/platform/thread.h b/include/rex/platform/thread.h
+index 73b856b..6e135e4 100644
+--- a/include/rex/platform/thread.h
++++ b/include/rex/platform/thread.h
+@@ -270,6 +270,12 @@ REX_API u64 GetThreadCount();
+ 
+ }  // namespace detail
+ 
++/**
++ * Puts the calling thread in the scheduling class of the work a frame waits for. On Apple systems a
++ * thread otherwise starts in the default class, and a busy phone holds it up. Does nothing elsewhere.
++ */
++REX_API void SetFrameCriticalThread();
++
+ /**
+  * Starts a host thread the SDK tracks until it exits.
+  *
+diff --git a/src/apu/audio_system.cpp b/src/apu/audio_system.cpp
+index c90b8cb..7bf11e1 100644
+--- a/src/apu/audio_system.cpp
++++ b/src/apu/audio_system.cpp
+@@ -11,6 +11,7 @@
+ 
+ #include <rex/apu/audio_driver.h>
+ #include <rex/logging/log_category.h>
++#include <rex/platform/thread.h>
+ #include <rex/utility.h>
+ 
+ #include "apu/mix.h"
+@@ -290,6 +291,7 @@ Result<void> AudioSystem::Start(rex::apu::IAudioDriver* device) {
+     }
+   }
+   s.thread = std::thread([this, make_fill, wanted_channels] {
++    rex::platform::SetFrameCriticalThread();
+     State& s = *state_;
+     auto next = Clock::now() + kPeriod;
+     for (;;) {
+diff --git a/src/base/threading.cpp b/src/base/threading.cpp
+index 9fcc807..a8c3a4c 100644
+--- a/src/base/threading.cpp
++++ b/src/base/threading.cpp
+@@ -9,6 +9,10 @@
+  * @modified    Tom Clay, 2026 - Adapted for ReXGlue runtime
+  */
+ 
++#if defined(__APPLE__)
++#include <pthread.h>
++#endif
++
+ #include <atomic>
+ #include <condition_variable>
+ #include <mutex>
+@@ -75,4 +79,10 @@ void SetCallerThreadID(u32 id) {
+   g_current_thread_id = id;
+ }
+ 
++void SetFrameCriticalThread() {
++#if defined(__APPLE__)
++  pthread_set_qos_class_self_np(QOS_CLASS_USER_INTERACTIVE, 0);
++#endif
++}
++
+ }  // namespace rex::platform
+diff --git a/src/base/threading_posix.cpp b/src/base/threading_posix.cpp
+index 7b51977..6bd1cc1 100644
+--- a/src/base/threading_posix.cpp
++++ b/src/base/threading_posix.cpp
+@@ -1008,7 +1008,11 @@ class PosixCondition<Timer> : public PosixConditionBase {
+ 
+ namespace {
+ 
+-void ApplyThreadPriority(pthread_t thread, int new_priority) {
++void ApplyThreadPriority([[maybe_unused]] pthread_t thread, [[maybe_unused]] int new_priority) {
++#if !defined(__APPLE__)
++  // Darwin takes a thread scheduled by SCHED_FIFO out of its scheduling class for good, and 1 to 32
++  // lies at and below its ordinary priority of 31: a guest thread made with a priority flag would
++  // run after everything else on the machine.
+   sched_param param{};
+   param.sched_priority = new_priority;
+   int result = pthread_setschedparam(thread, SCHED_FIFO, &param);
+@@ -1025,6 +1029,7 @@ void ApplyThreadPriority(pthread_t thread, int new_priority) {
+         break;
+     }
+   }
++#endif
+ }
+ 
+ }  // namespace
+diff --git a/src/base/timer_queue.cpp b/src/base/timer_queue.cpp
+index 3ce72be..3ec7b0b 100644
+--- a/src/base/timer_queue.cpp
++++ b/src/base/timer_queue.cpp
+@@ -35,7 +35,10 @@ class TimerQueue {
+   TimerQueue() {
+     dispatch_thread_ =
+         Spawn("rex::platform::TimerQueue",
+-              [this](const std::stop_token& stop_token) { TimerThreadMain(stop_token); });
++              [this](const std::stop_token& stop_token) {
++                SetFrameCriticalThread();
++                TimerThreadMain(stop_token);
++              });
+   }
+ 
+   void TimerThreadMain(const std::stop_token& stop_token) {
+diff --git a/src/gpu/graphics_system.cpp b/src/gpu/graphics_system.cpp
+index 5e9ea22..f75eb11 100644
+--- a/src/gpu/graphics_system.cpp
++++ b/src/gpu/graphics_system.cpp
+@@ -3,6 +3,7 @@
+ #include <algorithm>
+ 
+ #include <rex/logging/log_category.h>
++#include <rex/platform/thread.h>
+ #include <rex/platform.h>
+ #include <rex/gpu/graphics_driver.h>
+ #include <rex/xenos/register.h>
+@@ -136,6 +137,7 @@ Result<void> GraphicsSystem::Start(rex::gpu::IGraphicsDriver* graphics_driver) {
+   state.xenos = graphics_driver->AsXenos();
+   state.present_finished = false;
+   state.present_thread = std::jthread([&state](const std::stop_token& stop) {
++    rex::platform::SetFrameCriticalThread();
+     state.PresentLoop(stop);
+     state.present_finished = true;
+   });
+diff --git a/src/kernel/kernel_thread.cpp b/src/kernel/kernel_thread.cpp
+index 9fa8373..c7f906b 100644
+--- a/src/kernel/kernel_thread.cpp
++++ b/src/kernel/kernel_thread.cpp
+@@ -462,6 +462,7 @@ X_STATUS KernelThread::Create() {
+   host_slot_ = std::make_shared<HostSlot>(registry_->GetHostFence());
+   auto thread = rex::platform::Thread::Create(params, [this, slot = host_slot_]() {
+     slot->MarkEntered();
++    rex::platform::SetFrameCriticalThread();
+     // The last statement of the host thread, after the KernelThread may be deleted, so the guard
+     // owns a copy of the slot.
+     struct Leave {
+diff --git a/src/kernel/xma/decoder.cpp b/src/kernel/xma/decoder.cpp
+index 9d6ae97..4989f97 100644
+--- a/src/kernel/xma/decoder.cpp
++++ b/src/kernel/xma/decoder.cpp
+@@ -92,6 +92,7 @@ X_STATUS XMADecoder::Setup() {
+   REX_ASSERT(work_event_ != nullptr);
+   worker_exited_ = rex::platform::Event::CreateManualResetEvent(false);
+   worker_ = rex::platform::Spawn("XMA Decoder", [this](const std::stop_token& stop) {
++    rex::platform::SetFrameCriticalThread();
+     WorkerThreadMain(stop);
+     worker_exited_->Set();
+   });

@@ -23,6 +23,12 @@ ${wwe2k17_icon_info}
     <string>0.1.0</string>
     <key>CFBundleVersion</key>
     <string>3</string>
+    <key>LSApplicationCategoryType</key>
+    <string>public.app-category.sports-games</string>
+    <key>LSSupportsGameMode</key>
+    <true/>
+    <key>GCSupportsGameMode</key>
+    <true/>
     <key>LSRequiresIPhoneOS</key>
     <true/>
     <key>MinimumOSVersion</key>

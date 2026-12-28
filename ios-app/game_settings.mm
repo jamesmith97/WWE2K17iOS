@@ -334,10 +334,12 @@ void AppendGraphicsPreferences(std::vector<std::string>& arguments) {
     if (const Choice* choice = SavedChoice(kGraphicsOptions[kTextureFilteringOption])) {
       options += std::string("--anisotropic_override=") + choice->value + " ";
     }
+    // Megabytes of textures and seconds unused, in place of 384 and 30, and the smallest heap for
+    // them, in place of 32 MB: a heap goes back to the system only once nothing is left in it.
+    options += "--texture_cache_memory_limit_soft=256 --texture_cache_memory_limit_soft_lifetime=10 "
+               "--metal_heap_min_bytes=16777216 ";
     if (device::IsShortOfMemory(NSProcessInfo.processInfo.physicalMemory)) {
-      // Megabytes of textures and seconds unused, in place of 384, 768 and 30.
-      options += "--texture_cache_memory_limit_soft=256 --texture_cache_memory_limit_hard=640 "
-                 "--texture_cache_memory_limit_soft_lifetime=10 ";
+      options += "--texture_cache_memory_limit_hard=640 ";  // In place of 768.
     }
     if (const char* given = std::getenv("REX_METAL_OPTIONS")) {
       options += given;

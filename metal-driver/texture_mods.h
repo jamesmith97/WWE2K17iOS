@@ -6,6 +6,9 @@
 //                   largest level in the console's memory.
 //   REX_METAL_DUMP  a folder that gets each texture the game loads, once, as a PNG file of that name.
 //
+// In memory the pictures are compressed (packed_picture.h), and so kept in the app's caches folder
+// for the next time.
+//
 // Called by XeniOS's texture cache (texture-cache.patch) on the renderer's command thread. Pictures
 // are read and written on other threads. Textures are known by the address of XeniOS's object.
 
@@ -30,11 +33,12 @@ void Destroyed(const void* texture);
 // At every draw's texture requests. True if a picture finished loading, which changes views.
 bool Poll();
 
-// Pictures read from files so far, the memory they took, and how many wait to be read.
+// Pictures read from files so far, the memory they took, how many wait to be read.
 struct Loads {
   uint64_t pictures = 0;
   uint64_t bytes = 0;
   unsigned waiting = 0;
+  uint64_t held = 0;  // Bytes of the pictures in memory now.
 };
 Loads Counted();
 

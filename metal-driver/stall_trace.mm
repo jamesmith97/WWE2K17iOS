@@ -36,6 +36,8 @@ std::atomic<Clock::rep> g_last_frame{0};
 
 struct Stack {
   char name[64] = {};
+  int priority = 0;
+  bool running = false;  // On a core, or ready for one.
   std::array<uint64_t, kFrames> code{};
   size_t count = 0;
 };
@@ -47,6 +49,8 @@ bool Read(thread_act_t thread, Stack& stack) {
   mach_msg_type_number_t size = THREAD_EXTENDED_INFO_COUNT;
   if (thread_info(thread, THREAD_EXTENDED_INFO, thread_info_t(&extended), &size) == KERN_SUCCESS) {
     strlcpy(stack.name, extended.pth_name, sizeof(stack.name));
+    stack.priority = extended.pth_curpri;
+    stack.running = extended.pth_run_state == TH_STATE_RUNNING;
   }
   if (thread_suspend(thread) != KERN_SUCCESS) {
     return false;
@@ -122,7 +126,8 @@ void WriteThreads(milliseconds still) {
       }
       last = std::move(name);
     }
-    REXGPU_INFO("Stall: {}: {}", stack.name[0] ? stack.name : "unnamed", text);
+    REXGPU_INFO("Stall: {} {}{}: {}", stack.name[0] ? stack.name : "unnamed", stack.priority,
+                stack.running ? " running" : "", text);
   }
 }
 

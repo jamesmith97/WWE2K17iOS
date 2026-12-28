@@ -4,6 +4,7 @@
 #   XENIOS_BUILD    XeniOS macOS build tree (Ninja, Release, LTO off)
 #   REXGLUE_SDK     ReXGlue 0.13.1 macOS SDK            (default local/rexglue-sdk)
 #   REXGLUE_SOURCE  patched ReXGlue 0.13.1 source tree  (default local/rexglue-source)
+#   ASTCENC_SOURCE  astc-encoder 5.7.1 source tree      (default: fetched)
 # The library lands in local/xenios-gpu/.
 set -e
 D=$(cd "$(dirname "$0")" && pwd); L=$(dirname "$D")
@@ -35,9 +36,24 @@ eval /usr/bin/c++ -x objective-c++ -fblocks -I$D/shim $FLAGS -std=gnu++23 -I$SDK
 eval /usr/bin/c++ -x objective-c++ -fblocks -I$D/shim $FLAGS -std=gnu++23 -I$SDK/include -Wno-error -c $D/stall_trace.mm -o $OBJ/stall_trace.o
 # The player's own pictures in place of the game's textures.
 eval /usr/bin/c++ -x objective-c++ -fblocks -I$D/shim $FLAGS -std=gnu++23 -I$SDK/include -I$XS/third_party -Wno-error -c $D/texture_mods.mm -o $OBJ/texture_mods.o
+# Compressing those pictures, with astc-encoder.
+# The commit of astc-encoder 5.7.1, unless ASTCENC_SOURCE names a source tree.
+AS=${ASTCENC_SOURCE:-$G/astc-encoder}
+if [ ! -d "$AS" ]; then
+  git init --quiet "$AS"
+  git -C "$AS" fetch --quiet --depth 1 https://github.com/ARM-software/astc-encoder 0affb51aaf0e0de3a8b038fa32487d59754a1eed
+  git -C "$AS" checkout --quiet FETCH_HEAD
+fi
+AS=$AS/Source
+ASTC_FLAGS="-arch arm64 -mmacosx-version-min=15.0 -std=c++20 -O3 -ffp-contract=off -fno-math-errno -DNDEBUG -DASTCENC_NEON=1 -DASTCENC_SVE=0 -DASTCENC_SSE=0 -DASTCENC_AVX=0 -DASTCENC_POPCNT=0 -DASTCENC_F16C=0"
+for f in $AS/astcenc_*.cpp $D/packed_picture.cc; do
+  /usr/bin/c++ $ASTC_FLAGS -I$AS -c $f -o $OBJ/$(basename $f).o
+done
+# Where the memory goes.
+eval /usr/bin/c++ -x objective-c++ -fblocks -I$D/shim $FLAGS -std=gnu++23 -I$SDK/include -Wno-error -c $D/memory_use.mm -o $OBJ/memory_use.o
 # XeniOS sources that call these. The objects replace those recompile.py made of the same sources.
 GPU_FLAGS=$(python3 $D/flags.py $XB xenia-gpu-metal metal_command_processor.cc)
-for f in command_processor:command-processor texture_cache:texture-cache; do
+for f in command_processor:command-processor texture_cache:texture-cache heap_pool:heap-pool; do
   source=metal_${f%%:*}.cc
   patch -s -o $OBJ/$source $XS/src/xenia/gpu/metal/$source $D/${f##*:}.patch
   eval /usr/bin/c++ -I$D/shim $GPU_FLAGS -I$D -c $OBJ/$source -o $OBJ/xenia-gpu-metal__$source.o
