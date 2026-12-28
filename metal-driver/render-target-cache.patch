@@ -1,0 +1,42 @@
+--- a/src/xenia/gpu/render_target_cache.cc
++++ b/src/xenia/gpu/render_target_cache.cc
+@@ -15,6 +15,7 @@
+ #include <cstdlib>
+ #include <cstring>
+ 
++#include "draw_rows.h"
+ #include "xenia/base/assert.h"
+ #include "xenia/base/cvar.h"
+ #include "xenia/base/filesystem.h"
+@@ -749,6 +750,7 @@
+   const RenderTargetKey depth_clear_retarget_draw_target_before =
+       last_update_draw_target_;
+   last_update_draw_target_ = RenderTargetKey();
++  draw_rows::g_last = UINT32_MAX;
+ 
+   auto rb_surface_info = regs.Get<reg::RB_SURFACE_INFO>();
+   xenos::MsaaSamples msaa_samples = rb_surface_info.msaa_samples;
+@@ -1011,6 +1013,23 @@
+         height_used, GetRenderTargetHeight(pitch_tiles_at_32bpp, msaa_samples));
+   }
+ 
++  // The rows a clear reaches, whatever its scissor leaves open. The strip
++  // surface's render targets hold other strips' rows below them.
++  if (!interlock_barrier_only && !window_offset_tiles &&
++      regs.Get<reg::PA_CL_CLIP_CNTL>().clip_disable &&
++      regs.Get<reg::PA_CL_VTE_CNTL>().vtx_xy_fmt &&
++      regs.Get<reg::VGT_DRAW_INITIATOR>().prim_type ==
++          xenos::PrimitiveType::kRectangleList &&
++      !(strip_merge_ &&
++        strip_merge_->IsBanded(pitch_tiles_at_32bpp, msaa_samples))) {
++    const DrawExtentEstimator::LastVertexPositions& corners =
++        draw_extent_estimator_.last_vertex_positions();
++    if (corners.valid && corners.count == 3 &&
++        draw_rows::AlongAxes(corners.x, corners.y)) {
++      draw_rows::g_last = height_used;
++    }
++  }
++
+   // Strip merge (strip_merge.h): render targets at the strip surface own the
+   // first strip's rows, holding each strip in a band of their own.
+   bool strip_merged = false;

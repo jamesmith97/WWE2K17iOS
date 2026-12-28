@@ -44,6 +44,8 @@ for f in command_processor:command-processor texture_cache:texture-cache; do
   patch -s -o $OBJ/$source $XS/src/xenia/gpu/metal/$source $D/${f##*:}.patch
   eval /usr/bin/c++ -I$D/shim $GPU_FLAGS -I$D -c $OBJ/$source -o $OBJ/xenia-gpu-metal__$source.o
 done
+patch -s -o $OBJ/render_target_cache.cc $XS/src/xenia/gpu/render_target_cache.cc $D/render-target-cache.patch
+eval /usr/bin/c++ -I$D/shim $FLAGS -I$D -c $OBJ/render_target_cache.cc -o $OBJ/xenia-gpu__render_target_cache.cc.o
 SYSROOT=$(xcrun --sdk iphoneos --show-sdk-path)
 /usr/bin/c++ -dynamiclib -arch arm64 -isysroot $SYSROOT -miphoneos-version-min=26.0 -install_name @rpath/librexgpu-xenos-metal.dylib \
   -o $G/ios/librexgpu-xenos-metal.dylib $OBJ/*.o \
