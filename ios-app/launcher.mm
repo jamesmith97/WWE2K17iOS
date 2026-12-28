@@ -31,7 +31,6 @@ namespace {
 NSString* const kImportName = @".import.iso";
 // The unpacked game, in the app's own folder, where the player can put mods.
 NSString* const kGameFolder = @"Game";
-NSString* const kNoteName = @"วางไฟล์ ISO ไว้ที่นี่.txt";
 NSString* const kContact = @"https://www.facebook.com/share/1Er6mhTZPo/?mibextid=wwXIfr";
 // Left free on the phone after unpacking.
 constexpr uint64_t kSpareStorage = 500'000'000;
@@ -274,11 +273,12 @@ bool HasSaves() {
   return false;
 }
 
-// Files lists an app's folder only once there is something in it.
-void LeaveNote() {
-  NSURL* note = [Documents() URLByAppendingPathComponent:kNoteName];
-  [@"ย้ายไฟล์ ISO ของ WWE 2K17 มาไว้ในโฟลเดอร์นี้ แล้วเปิดแอปอีกครั้ง"
-      writeToURL:note atomically:YES encoding:NSUTF8StringEncoding error:nil];
+// The text files that builds up to 31 left for the player.
+void RemoveOldNotes() {
+  for (NSString* name in @[@"วางไฟล์ ISO ไว้ที่นี่.txt", @"Mods/อ่านก่อน.txt"]) {
+    [NSFileManager.defaultManager removeItemAtURL:[Documents() URLByAppendingPathComponent:name]
+                                            error:nil];
+  }
 }
 
 // Moves the picker's copy to where an interrupted unpacking finds it again.
@@ -649,11 +649,8 @@ size_t RecordedShaders() {
 - (void)lookForGame {
   [self show:{GameState::kChecking}];
   [self run:^Finding(Stop) {
-    const Finding game = CheckGame({});
-    if (game.state == GameState::kMissing && KnownDiscs().count == 0) {
-      LeaveNote();
-    }
-    return game;
+    RemoveOldNotes();
+    return CheckGame({});
   } then:^(Finding game) {
     if (game.state == GameState::kReady || KnownDiscs().count == 0) {
       [self show:game];

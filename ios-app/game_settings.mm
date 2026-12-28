@@ -18,7 +18,6 @@
 
 #include <sys/utsname.h>
 
-#include <rex/chrono.h>
 #include <rex/settings_registry.h>
 
 // In game_fixes.cpp.
@@ -539,7 +538,6 @@ UIView* CreateGameSettingsPanel(BOOL beforeLaunch, BOOL showHUD,
 
   if (metal && beforeLaunch) {
     AddSettingRow(rows, @"ใช้ไฟล์ Mods", ModsControl(), true);
-    AddSettingRow(rows, @"ดึงพื้นผิวของเกม", TextureDumpControl(), true);
     [rows addArrangedSubview:ModsHelp()];
   }
   AddSettingRow(rows, @"สร้างเชเดอร์เบื้องหลัง",
@@ -555,25 +553,6 @@ UIView* CreateGameSettingsPanel(BOOL beforeLaunch, BOOL showHUD,
   }] forControlEvents:UIControlEventValueChanged];
   AddSettingRow(rows, @"แสดงแถบประสิทธิภาพ", hud);
 
-  if (beforeLaunch) {
-    [rows addArrangedSubview:CreateShaderStoreRow()];
-    return backdrop;
-  }
-
-  static constexpr double speeds[] = {0.5, 1.0, 2.0};
-  UISegmentedControl* speed = [[UISegmentedControl alloc] initWithItems:@[@"½×", @"1×", @"2×"]];
-  const auto scaling = registry.Find("clock.no_scaling");
-  speed.enabled = scaling && (*scaling)->GetText() == "false";
-  const auto current = rex::Clock::GetGuestTimeScalar();
-  const auto index = std::ranges::find(speeds, current);
-  speed.selectedSegmentIndex = index == std::end(speeds) ? UISegmentedControlNoSegment : index - speeds;
-  [speed addAction:[UIAction actionWithHandler:^(UIAction* action) {
-    const auto index = ((UISegmentedControl*)action.sender).selectedSegmentIndex;
-    if (index >= 0 && static_cast<size_t>(index) < std::size(speeds)) {
-      rex::Clock::SetGuestTimeScalar(speeds[index]);
-    }
-  }] forControlEvents:UIControlEventValueChanged];
-  AddSettingRow(rows, @"ความเร็วเกม (สูตรโกง)", speed);
   [rows addArrangedSubview:CreateShaderStoreRow()];
   return backdrop;
 }
