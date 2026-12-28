@@ -64,21 +64,22 @@ inline int Generation(std::string_view identifier) {
 struct Profile {
   int pictureQuality;       // 0: 720p, 1: enlarged to 1080p, 2: enlarged to the screen
   bool fxaa;
+  bool multisampling;       // the game's own, which draws a scene up to four times
   const char* anisotropic;  // gpu.anisotropic_override: 0 off, 2 is 2x, 3 is 4x
 };
 
 inline Profile ProfileFor(std::string_view identifier) {
   const int generation = Generation(identifier);
   if (generation >= 18) {  // A19 and later
-    return {2, true, "3"};
+    return {2, true, true, "3"};
   }
   if (generation >= 16) {  // A17 Pro, A18
-    return {1, true, "3"};
+    return {1, true, false, "3"};
   }
   if (generation == 12 || generation == 13) {  // A13, A14
-    return {0, false, "0"};
+    return {0, true, false, "0"};
   }
-  return {1, false, "2"};  // A15, A16, and anything that is not an iPhone
+  return {1, true, false, "2"};  // A15, A16, and anything that is not an iPhone
 }
 
 // Phones sold with 4 GB report a little less. iOS closes an app there at about half of that.

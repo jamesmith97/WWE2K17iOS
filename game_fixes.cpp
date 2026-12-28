@@ -8,9 +8,12 @@
 #include <sched.h>
 #include <time.h>
 
+#include <atomic>
 #include <chrono>
 #include <cstdint>
 #include <cstring>
+
+#include <rex/logging/log_category.h>
 
 namespace {
 
@@ -20,7 +23,42 @@ uint32_t LoadWord(const uint8_t* base, uint32_t address) {
   return __builtin_bswap32(value);
 }
 
+void StoreWord(uint8_t* base, uint32_t address, uint32_t value) {
+  value = __builtin_bswap32(value);
+  std::memcpy(base + address, &value, sizeof(value));
+}
+
 }  // namespace
+
+// Whether the game's scenes keep the multisampling they ask for. The app's settings change it at
+// any time.
+std::atomic<bool> g_scene_multisampling{true};
+
+// Draw-list command that chooses the scene's multisampling: +16 in the command is 0 for none, 1
+// for 2x, 2 for 4x. The game asks for 4x in entrances and changes between the three in matches. The
+// console's 10 MB of EDRAM holds a multisampled 1280x720 only in parts, so the game draws the scene
+// twice for 2x and four times for 4x (the tables at 82062890 and 82062F90), which made it the
+// costliest part of a frame. Without multisampling it is one part, a case the game uses itself.
+//
+// The choice goes to +320 of the display object at 8378FFF8. When it differs from what the render
+// target was made with, sub_82A55A50 makes a new one at the end of the frame.
+REX_EXTERN(__imp__sub_82A64C60);
+REX_HOOK_RAW(sub_82A64C60) {
+  constexpr uint32_t kDisplay = 0x8378FFF8;
+  constexpr uint32_t kMultisampling = 320;
+  __imp__sub_82A64C60(ctx, base);
+  const uint32_t field = LoadWord(base, kDisplay) + kMultisampling;
+  const uint32_t asked = LoadWord(base, field);
+  const uint32_t given = g_scene_multisampling.load(std::memory_order_relaxed) ? asked : 0;
+  if (given != asked) {
+    StoreWord(base, field, given);
+  }
+  static std::atomic<uint32_t> last{UINT32_MAX};
+  if (last.exchange(asked << 8 | given, std::memory_order_relaxed) != (asked << 8 | given)) {
+    REXLOG_INFO("Scene multisampling: the game asks for {}x, gets {}x", 1u << (asked & 3),
+                1u << (given & 3));
+  }
+}
 
 // The XDK Direct3D library waits for the GPU (ring buffer space, fences) in loops that call
 // sub_82B80C30 with a wait record that sub_82B80B38 set up (+0 device, +4 reason, +20 start

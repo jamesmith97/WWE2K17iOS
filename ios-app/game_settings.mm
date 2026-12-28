@@ -10,6 +10,7 @@
 #include "../renderer_options.h"
 
 #include <algorithm>
+#include <atomic>
 #include <cstdlib>
 #include <span>
 #include <string>
@@ -19,6 +20,9 @@
 
 #include <rex/chrono.h>
 #include <rex/settings_registry.h>
+
+// In game_fixes.cpp.
+extern std::atomic<bool> g_scene_multisampling;
 
 namespace {
 struct Choice {
@@ -119,6 +123,19 @@ UISwitch* FxaaControl() {
   return control;
 }
 
+NSString* const kMultisamplingPreference = @"SceneMultisampling";
+
+UISwitch* MultisamplingControl() {
+  UISwitch* control = [UISwitch new];
+  control.on = [NSUserDefaults.standardUserDefaults boolForKey:kMultisamplingPreference];
+  [control addAction:[UIAction actionWithHandler:^(UIAction* action) {
+    [NSUserDefaults.standardUserDefaults setBool:((UISwitch*)action.sender).isOn
+                                          forKey:kMultisamplingPreference];
+    ApplyPictureQuality();
+  }] forControlEvents:UIControlEventValueChanged];
+  return control;
+}
+
 UILabel* PictureQualityHelp() {
   UILabel* label = [UILabel new];
   label.text = @"เกมวาดภาพที่ 720p เสมอ แบบ 1080p และเต็มจอขยายภาพให้คมโดยแทบไม่กินแรงเครื่อง ส่วน MetalFX ขยายเต็มจอด้วยตัวขยายภาพของ Apple แต่เฟรมเรตลดลง";
@@ -148,6 +165,7 @@ void UseRecommendedSettings(bool keepSaved) {
   };
   save(kPictureQualityPreference, @(profile.pictureQuality));
   save(kFxaaPreference, @(profile.fxaa));
+  save(kMultisamplingPreference, @(profile.multisampling));
   save(SettingKey(kGraphicsOptions[kTextureFilteringOption]), @(profile.anisotropic));
 }
 
@@ -197,10 +215,16 @@ NSString* PictureSummary() {
   static NSString* const kNames[] = {@"720p", @"720p → 1080p", @"720p → เต็มจอ",
                                       @"720p → เต็มจอ (MetalFX)"};
   const BOOL fxaa = [NSUserDefaults.standardUserDefaults boolForKey:kFxaaPreference];
-  return [kNames[PictureQuality()] stringByAppendingString:fxaa ? @" + FXAA" : @""];
+  const BOOL multisampling =
+      [NSUserDefaults.standardUserDefaults boolForKey:kMultisamplingPreference];
+  return [NSString stringWithFormat:@"%@%@%@", kNames[PictureQuality()], fxaa ? @" + FXAA" : @"",
+                                    multisampling ? @" + MSAA" : @""];
 }
 
 void ApplyPictureQuality() {
+  g_scene_multisampling =
+      !UsesMetalDriver() ||
+      [NSUserDefaults.standardUserDefaults boolForKey:kMultisamplingPreference];
   const auto setOutput = MetalFunction<bool (*)(uint32_t, uint32_t)>("RexMetalSetOutput");
   if (!setOutput) {
     return;
@@ -379,6 +403,7 @@ UIView* CreateGameSettingsPanel(BOOL beforeLaunch, BOOL showHUD,
     AddSettingRow(rows, @"ความละเอียดภาพ", PictureQualityControl());
     [rows addArrangedSubview:PictureQualityHelp()];
     AddSettingRow(rows, @"ลบรอยหยัก (FXAA)", FxaaControl());
+    AddSettingRow(rows, @"ลบรอยหยักแบบละเอียด (MSAA ของเกม กินแรงมาก)", MultisamplingControl());
   }
   auto& registry = rex::GetSettingsRegistry();
   for (const GraphicsOption& option : kGraphicsOptions) {
