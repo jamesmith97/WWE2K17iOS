@@ -831,6 +831,11 @@ extern "C" __attribute__((visibility("default"))) bool RexMetalSetOutput(uint32_
   return true;
 }
 
+// How sharp the sharp filter is, 0 (soft) to 3. Any thread.
+extern "C" __attribute__((visibility("default"))) void RexMetalSetSharpness(uint32_t level) {
+  SetSharpness(level);
+}
+
 // Records one frame into the folder: a trace (.xtr) and the finished picture (.png). UI thread only.
 // False when no title is running.
 extern "C" __attribute__((visibility("default"))) bool RexMetalCaptureFrame(const char* folder) {

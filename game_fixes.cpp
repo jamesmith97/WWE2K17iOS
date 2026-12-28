@@ -8,12 +8,14 @@
 #include <sched.h>
 #include <time.h>
 
+#include <algorithm>
 #include <atomic>
 #include <bit>
 #include <chrono>
 #include <cmath>
 #include <cstdint>
 #include <cstring>
+#include <vector>
 
 #include <rex/logging/log_category.h>
 
@@ -41,6 +43,9 @@ std::atomic<bool> g_scene_multisampling{true};
 // game's own. The app's settings change both at any time.
 std::atomic<float> g_shadow_strength{1.0f};
 std::atomic<float> g_shadow_softness{1.0f};
+
+// The share of the crowd to draw, 0 to 1.
+std::atomic<float> g_crowd_share{1.0f};
 
 // Draw-list command that chooses the scene's multisampling: +16 in the command is 0 for none, 1
 // for 2x, 2 for 4x. The game asks for 4x in entrances and changes between the three in matches. The
@@ -128,6 +133,74 @@ REX_HOOK_RAW(sub_8274E2F0) {
   for (uint32_t address = offsets; address < offsets + 32; address += 4) {
     StoreWord(base, address,
               std::bit_cast<uint32_t>(std::bit_cast<float>(LoadWord(base, address)) * softness));
+  }
+}
+
+// Leaves out part of the crowd of one type while it is drawn. The game draws each person with a call
+// of its own. It keeps two copies of the seats, 122,972 bytes each: one to draw from, whose index is
+// at 835654B4, and one that another thread fills. In a copy, +4 points to the number of people of
+// each of 20 types, and +61452 holds a word for each of up to 768 seats of each type, whose top bit
+// hides the person.
+class CrowdThinning {
+ public:
+  CrowdThinning(uint8_t* base, uint32_t type) : base_(base) {
+    constexpr uint32_t kSeats = 768;
+    const float share = g_crowd_share.load(std::memory_order_relaxed);
+    if (share >= 1.0f || type >= 20) {
+      return;
+    }
+    const uint32_t copy = 0x833947C0 + (LoadWord(base, 0x835654B4) & 1) * 122972;
+    const uint32_t counts = LoadWord(base, copy + 4);
+    if (counts == 0) {
+      return;
+    }
+    first_ = copy + 61452 + type * kSeats * 4;
+    const uint32_t count = std::min(LoadWord(base, counts + type * 4), kSeats);
+    saved_.resize(count);
+    std::memcpy(saved_.data(), base + first_, count * 4);
+    for (uint32_t seat = 0; seat < count; ++seat) {
+      // The same people every frame, without a pattern in the rows.
+      uint32_t hash = (type * kSeats + seat + 1) * 0x9E3779B1u;
+      hash = (hash ^ hash >> 15) * 0x85EBCA77u;
+      if (static_cast<float>(hash >> 16) >= share * 65536.0f) {
+        const uint32_t address = first_ + seat * 4;
+        StoreWord(base, address, LoadWord(base, address) | 0x80000000u);
+      }
+    }
+  }
+  ~CrowdThinning() {
+    if (!saved_.empty()) {
+      std::memcpy(base_ + first_, saved_.data(), saved_.size() * 4);
+    }
+  }
+  CrowdThinning(const CrowdThinning&) = delete;
+  CrowdThinning& operator=(const CrowdThinning&) = delete;
+
+ private:
+  uint8_t* base_;
+  uint32_t first_ = 0;
+  std::vector<uint32_t> saved_;
+};
+
+// Draws the people of type r4 as models.
+REX_EXTERN(__imp__sub_824A7C88);
+REX_HOOK_RAW(sub_824A7C88) {
+  const CrowdThinning thinning(base, ctx.r4.u32);
+  __imp__sub_824A7C88(ctx, base);
+}
+
+// Draws the people of type r3 as flat pictures.
+REX_EXTERN(__imp__sub_824A28E0);
+REX_HOOK_RAW(sub_824A28E0) {
+  const CrowdThinning thinning(base, ctx.r3.u32);
+  __imp__sub_824A28E0(ctx, base);
+}
+
+// Draws the whole crowd with its signs. The game leaves it out itself in some scenes.
+REX_EXTERN(__imp__sub_824A8E60);
+REX_HOOK_RAW(sub_824A8E60) {
+  if (g_crowd_share.load(std::memory_order_relaxed) > 0.0f) {
+    __imp__sub_824A8E60(ctx, base);
   }
 }
 

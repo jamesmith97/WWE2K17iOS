@@ -18,7 +18,10 @@ vertex float4 sharp_upscale_vs(uint index [[vertex_id]],
   return float4(rect.offset + float2(index & 1, index >> 1) * rect.size, 0.0f, 1.0f);
 }
 
-constant float kSharpness = 0.65f;  // 0.5 is Catmull-Rom.
+// How sharp, chosen when the pipeline is made (sharp_upscale.mm).
+constant float kSharpness [[function_constant(0)]];  // Of the filter: 0.5 is Catmull-Rom.
+constant float kDetail [[function_constant(1)]];     // Added difference from the texels around.
+constant float kRoom [[function_constant(2)]];       // Allowed past them, as a share of their range.
 
 fragment half4 sharp_upscale_ps(float4 position [[position]],
                                 constant SourceConstants& constants [[buffer(0)]],
@@ -46,12 +49,17 @@ fragment half4 sharp_upscale_ps(float4 position [[position]],
   const float2 after = (base + 2.5f) * texel;
 
   const float3 center = source.sample(smooth, middle).rgb;
+  const float3 up = source.sample(smooth, float2(middle.x, before.y)).rgb;
+  const float3 down = source.sample(smooth, float2(middle.x, after.y)).rgb;
+  const float3 left = source.sample(smooth, float2(before.x, middle.y)).rgb;
+  const float3 right = source.sample(smooth, float2(after.x, middle.y)).rgb;
   float4 sum = float4(center, 1.0f) * (w12.x * w12.y);
-  sum += float4(source.sample(smooth, float2(middle.x, before.y)).rgb, 1.0f) * (w12.x * w0.y);
-  sum += float4(source.sample(smooth, float2(middle.x, after.y)).rgb, 1.0f) * (w12.x * w3.y);
-  sum += float4(source.sample(smooth, float2(before.x, middle.y)).rgb, 1.0f) * (w0.x * w12.y);
-  sum += float4(source.sample(smooth, float2(after.x, middle.y)).rgb, 1.0f) * (w3.x * w12.y);
-  const float3 sharp = sum.rgb / sum.a;
+  sum += float4(up, 1.0f) * (w12.x * w0.y);
+  sum += float4(down, 1.0f) * (w12.x * w3.y);
+  sum += float4(left, 1.0f) * (w0.x * w12.y);
+  sum += float4(right, 1.0f) * (w3.x * w12.y);
+  const float3 sharp =
+      sum.rgb / sum.a + (center - (up + down + left + right) * 0.25f) * kDetail;
 
   // No brighter or darker than the four texels around, with some room so that detail stays crisp.
   const float2 corner = (base + 0.5f) * texel;
@@ -61,6 +69,6 @@ fragment half4 sharp_upscale_ps(float4 position [[position]],
   const float3 s = source.sample(exact, corner, int2(1, 1)).rgb;
   const float3 low = min(min(p, q), min(r, s));
   const float3 high = max(max(p, q), max(r, s));
-  const float3 room = (high - low) * 0.12f + 0.004f;
+  const float3 room = (high - low) * kRoom + 0.004f;
   return half4(half3(saturate(clamp(sharp, low - room, high + room))), 1.0h);
 }

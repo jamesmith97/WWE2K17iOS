@@ -25,6 +25,7 @@
 extern std::atomic<bool> g_scene_multisampling;
 extern std::atomic<float> g_shadow_strength;
 extern std::atomic<float> g_shadow_softness;
+extern std::atomic<float> g_crowd_share;
 
 namespace {
 struct Choice {
@@ -49,7 +50,8 @@ constexpr Choice kAntialiasing[] = {{"ปิด", "none"}, {"FXAA", "fxaa"}};
 constexpr Choice kFrameRate[] = {{"ไม่จำกัด", "0"}, {"30 FPS", "30"}, {"60 FPS", "60"}};
 constexpr Choice kReadback[] = {{"ปิด", "none"}, {"เร็ว", "fast"}, {"เต็ม", "full"}};
 constexpr Choice kTextureCompatibility[] = {{"ปิด", "false"}, {"เปิด", "true"}};
-constexpr Choice kTextureFiltering[] = {{"ตามเกม", "-1"}, {"ปิด", "0"}, {"2×", "2"}, {"4×", "3"}};
+constexpr Choice kTextureFiltering[] = {{"ตามเกม", "-1"}, {"ปิด", "0"}, {"2×", "2"}, {"4×", "3"},
+                                      {"8×", "4"}, {"16×", "5"}};
 constexpr Choice kCommandBatching[] = {{"ปิด", "true"}, {"เปิด", "false"}};
 constexpr Choice kDisplayDensity[] = {{"ลดลง", "false"}, {"เต็ม", "true"}};
 constexpr Choice kGammaTarget[] = {{"sRGB", "false"}, {"16 บิต", "true"}};
@@ -58,7 +60,7 @@ constexpr GraphicsOption kGraphicsOptions[] = {
     {"อ่านข้อมูลกลับจาก GPU", "gpu.xenos.readback_resolve", nullptr, kReadback, false},
     {"โหมดเข้ากันได้ของเท็กซ์เจอร์", "gpu.xenos.allow_invalid_fetch_constants", nullptr,
      kTextureCompatibility, false},
-    {"ความคมชัดพื้นผิว (Anisotropic)", "gpu.anisotropic_override", nullptr, kTextureFiltering, true,
+    {"พื้นผิวระยะไกล (Texture filtering)", "gpu.anisotropic_override", nullptr, kTextureFiltering, true,
      "3", true},
     {"รวมชุดคำสั่ง GPU", "gpu.vulkan.submit_on_primary_buffer_end", nullptr, kCommandBatching, false},
     {"ความละเอียดจอ", "ui.sdl.high_pixel_density", nullptr, kDisplayDensity, true, "false"},
@@ -138,25 +140,35 @@ UISwitch* MultisamplingControl() {
   return control;
 }
 
-struct ShadowChoice {
+// Choices saved by their titles. 1 stands for the picture as it is without the option.
+struct LevelChoice {
   NSString* title;
   float value;
 };
 
-struct ShadowOption {
+struct LevelOption {
   NSString* preference;
   std::atomic<float>& value;
-  std::span<const ShadowChoice> choices;
+  std::span<const LevelChoice> choices;
 };
 
-const ShadowChoice kShadowStrengths[] = {
+const LevelChoice kShadowStrengths[] = {
     {@"ปิด", 0.0f}, {@"อ่อน", 0.5f}, {@"ตามเกม", 1.0f}, {@"เข้ม", 1.8f}};
-const ShadowChoice kShadowEdges[] = {{@"นุ่ม", 1.8f}, {@"ตามเกม", 1.0f}, {@"คม", 0.4f}};
-const ShadowOption kShadowStrength = {@"ShadowStrength", g_shadow_strength, kShadowStrengths};
-const ShadowOption kShadowEdge = {@"ShadowEdge", g_shadow_softness, kShadowEdges};
+const LevelChoice kShadowEdges[] = {{@"นุ่ม", 1.8f}, {@"ตามเกม", 1.0f}, {@"คม", 0.4f}};
+const LevelOption kShadowStrength = {@"ShadowStrength", g_shadow_strength, kShadowStrengths};
+const LevelChoice kCrowdShares[] = {
+    {@"ปิด", 0.0f}, {@"น้อย", 0.25f}, {@"ครึ่งหนึ่ง", 0.5f}, {@"ตามเกม", 1.0f}};
+// The driver's levels.
+const LevelChoice kSharpnesses[] = {
+    {@"นุ่ม", 0.0f}, {@"ปกติ", 1.0f}, {@"คม", 2.0f}, {@"คมสุด", 3.0f}};
+std::atomic<float> g_sharpness{1.0f};
+const LevelOption kShadowEdge = {@"ShadowEdge", g_shadow_softness, kShadowEdges};
+const LevelOption kCrowd = {@"CrowdShare", g_crowd_share, kCrowdShares};
+const LevelOption kSharpness = {@"Sharpness", g_sharpness, kSharpnesses};
+const LevelOption* const kLevelOptions[] = {&kShadowStrength, &kShadowEdge, &kCrowd, &kSharpness};
 
-// The saved choice by its title, or else the game's own.
-NSUInteger ShadowIndex(const ShadowOption& option) {
+// The saved choice, or else the one that stands for 1.
+NSUInteger LevelIndex(const LevelOption& option) {
   NSString* saved = [NSUserDefaults.standardUserDefaults stringForKey:option.preference];
   NSUInteger own = 0;
   for (NSUInteger i = 0; i < option.choices.size(); ++i) {
@@ -170,15 +182,15 @@ NSUInteger ShadowIndex(const ShadowOption& option) {
   return own;
 }
 
-UISegmentedControl* ShadowControl(const ShadowOption& option) {
+UISegmentedControl* LevelControl(const LevelOption& option) {
   UISegmentedControl* control = [UISegmentedControl new];
-  for (const ShadowChoice& choice : option.choices) {
+  for (const LevelChoice& choice : option.choices) {
     [control insertSegmentWithTitle:choice.title
                             atIndex:control.numberOfSegments
                            animated:NO];
   }
-  control.selectedSegmentIndex = ShadowIndex(option);
-  const ShadowOption* shown = &option;
+  control.selectedSegmentIndex = LevelIndex(option);
+  const LevelOption* shown = &option;
   [control addAction:[UIAction actionWithHandler:^(UIAction* action) {
     const NSInteger index = ((UISegmentedControl*)action.sender).selectedSegmentIndex;
     [NSUserDefaults.standardUserDefaults setObject:shown->choices[index].title
@@ -218,8 +230,10 @@ void UseRecommendedSettings(bool keepSaved) {
   save(kPictureQualityPreference, @(profile.pictureQuality));
   save(kFxaaPreference, @(profile.fxaa));
   save(kMultisamplingPreference, @(profile.multisampling));
-  for (const ShadowOption* option : {&kShadowStrength, &kShadowEdge}) {
-    save(option->preference, @"ตามเกม");
+  if (!keepSaved) {
+    for (const LevelOption* option : kLevelOptions) {
+      [preferences removeObjectForKey:option->preference];
+    }
   }
   save(SettingKey(kGraphicsOptions[kTextureFilteringOption]), @(profile.anisotropic));
 }
@@ -272,16 +286,23 @@ NSString* PictureSummary() {
   const BOOL fxaa = [NSUserDefaults.standardUserDefaults boolForKey:kFxaaPreference];
   const BOOL multisampling =
       [NSUserDefaults.standardUserDefaults boolForKey:kMultisamplingPreference];
-  const ShadowChoice& shadow = kShadowStrengths[ShadowIndex(kShadowStrength)];
-  NSString* shadows =
-      shadow.value == 1.0f ? @"" : [NSString stringWithFormat:@" เงา: %@", shadow.title];
+  NSMutableString* changes = [NSMutableString string];
+  const auto add = [changes](NSString* name, const LevelOption& option) {
+    const LevelChoice& choice = option.choices[LevelIndex(option)];
+    if (choice.value != 1.0f) {
+      [changes appendFormat:@" %@: %@", name, choice.title];
+    }
+  };
+  add(@"เงา", kShadowStrength);
+  add(@"ผู้ชม", kCrowd);
+  add(@"ความคม", kSharpness);
   return [NSString stringWithFormat:@"%@%@%@%@", kNames[PictureQuality()], fxaa ? @" + FXAA" : @"",
-                                    multisampling ? @" + MSAA" : @"", shadows];
+                                    multisampling ? @" + MSAA" : @"", changes];
 }
 
 void ApplyPictureQuality() {
-  for (const ShadowOption* option : {&kShadowStrength, &kShadowEdge}) {
-    option->value = option->choices[ShadowIndex(*option)].value;
+  for (const LevelOption* option : kLevelOptions) {
+    option->value = option->choices[LevelIndex(*option)].value;
   }
   g_scene_multisampling =
       !UsesMetalDriver() ||
@@ -302,6 +323,9 @@ void ApplyPictureQuality() {
   setOutput(height, quality == 3 ? 2 : quality != 0);
   if (const auto setFxaa = MetalFunction<void (*)(bool)>("RexMetalSetFxaa")) {
     setFxaa([NSUserDefaults.standardUserDefaults boolForKey:kFxaaPreference]);
+  }
+  if (const auto setSharpness = MetalFunction<void (*)(uint32_t)>("RexMetalSetSharpness")) {
+    setSharpness(uint32_t(g_sharpness.load()));
   }
 }
 
@@ -463,11 +487,13 @@ UIView* CreateGameSettingsPanel(BOOL beforeLaunch, BOOL showHUD,
     [rows addArrangedSubview:beforeLaunch ? RecommendedSettingsRow(close) : CreateFrameCaptureRow()];
     AddSettingRow(rows, @"ความละเอียดภาพ", PictureQualityControl());
     [rows addArrangedSubview:PictureQualityHelp()];
+    AddSettingRow(rows, @"ความคมของภาพ (1080p และเต็มจอ)", LevelControl(kSharpness));
     AddSettingRow(rows, @"ลบรอยหยัก (FXAA)", FxaaControl());
     AddSettingRow(rows, @"ลบรอยหยักแบบละเอียด (MSAA ของเกม กินแรงมาก)", MultisamplingControl());
   }
-  AddSettingRow(rows, @"ความเข้มของเงา", ShadowControl(kShadowStrength));
-  AddSettingRow(rows, @"ขอบเงา", ShadowControl(kShadowEdge));
+  AddSettingRow(rows, @"ความเข้มของเงา", LevelControl(kShadowStrength));
+  AddSettingRow(rows, @"ขอบเงา", LevelControl(kShadowEdge));
+  AddSettingRow(rows, @"ผู้ชมในสนาม", LevelControl(kCrowd));
   auto& registry = rex::GetSettingsRegistry();
   for (const GraphicsOption& option : kGraphicsOptions) {
     if (metal && !option.metal) {
