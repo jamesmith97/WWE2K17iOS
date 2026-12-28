@@ -20,11 +20,14 @@
 
 #include <rex/settings_registry.h>
 
+#include "../body_status.h"
+
 // In game_fixes.cpp.
 extern std::atomic<bool> g_scene_multisampling;
 extern std::atomic<float> g_shadow_strength;
 extern std::atomic<float> g_shadow_softness;
 extern std::atomic<float> g_crowd_share;
+extern std::atomic<float> g_blood_rate;
 
 namespace {
 struct Choice {
@@ -126,6 +129,19 @@ UISwitch* FxaaControl() {
   return control;
 }
 
+NSString* const kHideBodiesPreference = @"HideBodyStatus";
+
+UISwitch* BodyStatusControl() {
+  UISwitch* control = [UISwitch new];
+  control.on = ![NSUserDefaults.standardUserDefaults boolForKey:kHideBodiesPreference];
+  [control addAction:[UIAction actionWithHandler:^(UIAction* action) {
+    [NSUserDefaults.standardUserDefaults setBool:!((UISwitch*)action.sender).isOn
+                                          forKey:kHideBodiesPreference];
+    ApplyPictureQuality();
+  }] forControlEvents:UIControlEventValueChanged];
+  return control;
+}
+
 NSString* const kMultisamplingPreference = @"SceneMultisampling";
 
 UISwitch* MultisamplingControl() {
@@ -139,7 +155,7 @@ UISwitch* MultisamplingControl() {
   return control;
 }
 
-// Choices saved by their titles. 1 stands for the picture as it is without the option.
+// Choices saved by their titles. 1 stands for the game as it is without the option.
 struct LevelChoice {
   NSString* title;
   float value;
@@ -157,6 +173,8 @@ const LevelChoice kShadowEdges[] = {{@"นุ่ม", 1.8f}, {@"ตามเก�
 const LevelOption kShadowStrength = {@"ShadowStrength", g_shadow_strength, kShadowStrengths};
 const LevelChoice kCrowdShares[] = {
     {@"ปิด", 0.0f}, {@"น้อย", 0.25f}, {@"ครึ่งหนึ่ง", 0.5f}, {@"ตามเกม", 1.0f}};
+const LevelChoice kBloodRates[] = {
+    {@"ตามเกม", 1.0f}, {@"บ่อย", 4.0f}, {@"บ่อยมาก", 10.0f}};
 // The driver's levels.
 const LevelChoice kSharpnesses[] = {
     {@"นุ่ม", 0.0f}, {@"ปกติ", 1.0f}, {@"คม", 2.0f}, {@"คมสุด", 3.0f}};
@@ -164,7 +182,9 @@ std::atomic<float> g_sharpness{1.0f};
 const LevelOption kShadowEdge = {@"ShadowEdge", g_shadow_softness, kShadowEdges};
 const LevelOption kCrowd = {@"CrowdShare", g_crowd_share, kCrowdShares};
 const LevelOption kSharpness = {@"Sharpness", g_sharpness, kSharpnesses};
-const LevelOption* const kLevelOptions[] = {&kShadowStrength, &kShadowEdge, &kCrowd, &kSharpness};
+const LevelOption kBlood = {@"BloodRate", g_blood_rate, kBloodRates};
+const LevelOption* const kLevelOptions[] = {&kShadowStrength, &kShadowEdge, &kCrowd, &kSharpness,
+                                            &kBlood};
 
 // The saved choice, or else the one that stands for 1.
 NSUInteger LevelIndex(const LevelOption& option) {
@@ -231,7 +251,10 @@ void UseRecommendedSettings(bool keepSaved) {
   save(kMultisamplingPreference, @(profile.multisampling));
   if (!keepSaved) {
     for (const LevelOption* option : kLevelOptions) {
-      [preferences removeObjectForKey:option->preference];
+      // Not a matter of the phone.
+      if (option != &kBlood) {
+        [preferences removeObjectForKey:option->preference];
+      }
     }
   }
   save(SettingKey(kGraphicsOptions[kTextureFilteringOption]), @(profile.anisotropic));
@@ -302,6 +325,7 @@ void ApplyPictureQuality() {
   for (const LevelOption* option : kLevelOptions) {
     option->value = option->choices[LevelIndex(*option)].value;
   }
+  g_body_status = ![NSUserDefaults.standardUserDefaults boolForKey:kHideBodiesPreference];
   g_scene_multisampling =
       !UsesMetalDriver() ||
       [NSUserDefaults.standardUserDefaults boolForKey:kMultisamplingPreference];
@@ -517,6 +541,7 @@ UIView* CreateGameSettingsPanel(BOOL beforeLaunch, BOOL showHUD,
   AddSettingRow(rows, @"ความเข้มของเงา", LevelControl(kShadowStrength));
   AddSettingRow(rows, @"ขอบเงา", LevelControl(kShadowEdge));
   AddSettingRow(rows, @"ผู้ชมในสนาม", LevelControl(kCrowd));
+  AddSettingRow(rows, @"เลือดออก (ต้องเปิดเลือดในเกมด้วย)", LevelControl(kBlood));
   auto& registry = rex::GetSettingsRegistry();
   for (const GraphicsOption& option : kGraphicsOptions) {
     if (metal && !option.metal) {
@@ -559,6 +584,7 @@ UIView* CreateGameSettingsPanel(BOOL beforeLaunch, BOOL showHUD,
     setHUDVisible(((UISwitch*)action.sender).isOn);
   }] forControlEvents:UIControlEventValueChanged];
   AddSettingRow(rows, @"แสดงแถบประสิทธิภาพ", hud);
+  AddSettingRow(rows, @"แสดงรูปความเจ็บของนักมวยปล้ำ", BodyStatusControl());
 
   [rows addArrangedSubview:CreateShaderStoreRow()];
   return backdrop;

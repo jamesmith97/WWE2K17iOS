@@ -43,7 +43,7 @@ if (NOT EXISTS "${REXGLUE_IOS_SOURCE}/thirdparty/sdl3/include/SDL3/SDL_main.h")
   message(FATAL_ERROR "Set REXGLUE_IOS_SOURCE to the patched ReXGlue checkout with submodules")
 endif ()
 
-add_executable(wwe2k17 MACOSX_BUNDLE main.mm game_overlay.mm performance_hud.mm game_settings.mm guest_hooks.mm
+add_executable(wwe2k17 MACOSX_BUNDLE main.mm game_overlay.mm performance_hud.mm body_status_view.mm game_settings.mm guest_hooks.mm
   launcher.mm app_log.mm device_status.mm reports.mm
   report_sheet.mm support_sheet.mm memory_sheet.mm frame_capture.mm mods.mm shader_store_sharing.mm ../game_fixes.cpp)
 set_target_properties(wwe2k17 PROPERTIES

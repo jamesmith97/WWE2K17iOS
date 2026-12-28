@@ -5,6 +5,8 @@
 
 #include "wwe2k17_pch.h"
 
+#include "body_status.h"
+
 #include <sched.h>
 #include <time.h>
 
@@ -15,11 +17,18 @@
 #include <cmath>
 #include <cstdint>
 #include <cstring>
+#include <mutex>
+#include <string>
+#include <utility>
 #include <vector>
 
 #include <rex/logging/log_category.h>
 
 namespace {
+
+int32_t LoadHalf(const uint8_t* base, uint32_t address) {
+  return static_cast<int16_t>(base[address] << 8 | base[address + 1]);
+}
 
 uint32_t LoadWord(const uint8_t* base, uint32_t address) {
   uint32_t value;
@@ -46,6 +55,11 @@ std::atomic<float> g_shadow_softness{1.0f};
 
 // The share of the crowd to draw, 0 to 1.
 std::atomic<float> g_crowd_share{1.0f};
+
+std::atomic<bool> g_body_status{true};
+
+// How often a hit draws blood, against the game's own chance.
+std::atomic<float> g_blood_rate{1.0f};
 
 // Prepares a frame for the scene mode at +16 of the object in 83764A78. The mode sets the
 // multisampling and the steps that go with it: 0 is none and no steps; 1 and 2 are 2x and 4x in a
@@ -210,6 +224,131 @@ REX_HOOK_RAW(sub_824A8E60) {
   if (g_crowd_share.load(std::memory_order_relaxed) > 0.0f) {
     __imp__sub_824A8E60(ctx, base);
   }
+}
+
+// The chance, in percent, that a hit draws blood is the sum of two: one by the health left in the
+// head (r3: 0 above 64% of it, 1 down to 30%, 2 below, 3 with none left), which is 0, 1, 5 and 40,
+// and one by the kind of attack, which is 10 for four kinds and 0 for the rest. Only 82641ED8 asks.
+void RaiseBloodChance(PPCContext& ctx) {
+  const float rate = g_blood_rate.load(std::memory_order_relaxed);
+  ctx.r3.s64 = static_cast<int64_t>(static_cast<float>(ctx.r3.s32) * rate);
+}
+
+REX_EXTERN(__imp__sub_824AA8C8);
+REX_HOOK_RAW(sub_824AA8C8) {
+  __imp__sub_824AA8C8(ctx, base);
+  RaiseBloodChance(ctx);
+}
+
+REX_EXTERN(__imp__sub_824AA938);
+REX_HOOK_RAW(sub_824AA938) {
+  __imp__sub_824AA938(ctx, base);
+  RaiseBloodChance(ctx);
+}
+
+// Runs when a move that can draw blood hits the wrestler in r4. The match settings at 8356ECF8 hold
+// the game's blood option at +15229, and at +434 a byte for each wrestler that must not bleed. In a
+// First Blood match (+40) there is no chance: the wrestler bleeds once the head has no health left.
+// The log line shows which of these kept the blood away.
+REX_EXTERN(__imp__sub_82641ED8);
+REX_HOOK_RAW(sub_82641ED8) {
+  constexpr uint32_t kMatch = 0x8356ECF8;
+  constexpr uint32_t kBloodLevel = 1444;
+  const uint32_t wrestler = ctx.r4.u32;
+  __imp__sub_82641ED8(ctx, base);
+  const uint32_t health = LoadWord(base, wrestler + 3364);
+  REXLOG_INFO("Blood: option {}, kept from bleeding {}, First Blood {}, head {}/{}, level {}",
+              base[kMatch + 15229], base[kMatch + 434 + LoadWord(base, wrestler + 140)],
+              base[kMatch + 40], health ? LoadHalf(base, health + 52) : -1,
+              health ? LoadHalf(base, health + 60) : -1, base[wrestler + kBloodLevel]);
+}
+
+namespace {
+using StatusClock = std::chrono::steady_clock;
+std::mutex g_status_mutex;
+std::vector<WrestlerStatus> g_statuses;
+StatusClock::time_point g_status_time;
+}  // namespace
+
+std::vector<WrestlerStatus> BodyStatus() {
+  const std::lock_guard lock(g_status_mutex);
+  if (StatusClock::now() - g_status_time > std::chrono::seconds(1)) {
+    return {};
+  }
+  return g_statuses;
+}
+
+REX_EXTERN(sub_822F1998);
+REX_EXTERN(sub_82258E00);
+
+// Reads the wrestlers' health ten times a second. 834F5D80 points to up to 9 people of the match, the
+// wrestlers in the first 6. A wrestler has the health at +3364, whose halfwords from +52 are what is
+// left in the head, the body, the arms and the legs, and those from +60 the most each can have, and
+// at +3380 their own data, with their number at +252.
+static void ReadBodyStatus(const PPCContext& caller, uint8_t* base) {
+  constexpr uint32_t kPeople = 0x834F5D80;
+  if (!g_body_status.load(std::memory_order_relaxed)) {
+    return;
+  }
+  const auto now = StatusClock::now();
+  {
+    const std::lock_guard lock(g_status_mutex);
+    if (now - g_status_time < std::chrono::milliseconds(100)) {
+      return;
+    }
+    g_status_time = now;
+  }
+  PPCContext ctx = caller;
+  std::vector<WrestlerStatus> statuses;
+  for (uint32_t slot = 0; slot < 6; ++slot) {
+    const uint32_t wrestler = LoadWord(base, kPeople + slot * 4);
+    if (wrestler == 0 || LoadWord(base, wrestler + 240) == 0) {
+      continue;
+    }
+    const uint32_t health = LoadWord(base, wrestler + 3364);
+    const uint32_t data = LoadWord(base, wrestler + 3380);
+    // The game's own choice of whom its match display covers.
+    ctx.r3.u64 = wrestler;
+    sub_822F1998(ctx, base);
+    if (ctx.r3.u32 == 0 || health == 0 || data == 0) {
+      continue;
+    }
+    WrestlerStatus status;
+    for (uint32_t part = 0; part < 4; ++part) {
+      const auto left = static_cast<float>(LoadHalf(base, health + 52 + part * 2));
+      const auto most = static_cast<float>(LoadHalf(base, health + 60 + part * 2));
+      status.health[part] = most > 0.0f ? std::clamp(left / most, 0.0f, 1.0f) : 1.0f;
+    }
+    // The name over the wrestler's head.
+    ctx.r3.u64 = data + 252;
+    ctx.r4.u64 = LoadWord(base, data + 1860);
+    ctx.r5.u64 = 0;
+    sub_82258E00(ctx, base);
+    if (ctx.r3.u32 != 0) {
+      const auto* name = reinterpret_cast<const char*>(base + ctx.r3.u32);
+      status.name.assign(name, strnlen(name, 64));
+    }
+    statuses.push_back(std::move(status));
+  }
+  const std::lock_guard lock(g_status_mutex);
+  if (statuses.size() != g_statuses.size()) {
+    REXLOG_INFO("Body status: {} wrestlers", statuses.size());
+  }
+  g_statuses = std::move(statuses);
+}
+
+// Runs with every step of a match.
+REX_EXTERN(__imp__sub_82456898);
+REX_HOOK_RAW(sub_82456898) {
+  __imp__sub_82456898(ctx, base);
+  ReadBodyStatus(ctx, base);
+}
+
+// Draws the name and the meters of one wrestler.
+REX_EXTERN(__imp__sub_822D0E70);
+REX_HOOK_RAW(sub_822D0E70) {
+  __imp__sub_822D0E70(ctx, base);
+  ReadBodyStatus(ctx, base);
 }
 
 // The XDK Direct3D library waits for the GPU (ring buffer space, fences) in loops that call

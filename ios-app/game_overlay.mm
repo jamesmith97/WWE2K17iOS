@@ -1,4 +1,5 @@
 #import "game_overlay.h"
+#import "body_status_view.h"
 #import "game_settings.h"
 #import "metal_functions.h"
 #import "performance_hud.h"
@@ -151,6 +152,7 @@ CGPoint KeepControlInside(CGPoint center, CGSize size, CGRect area) {
   SDL_JoystickID _virtualID;
   UIView* _controls;
   PerformanceHUD* _stats;
+  BodyStatusView* _bodies;
   UISegmentedControl* _displayMode;
   UILabel* _shaderBanner;
   Clock::time_point _lastShaderWork;
@@ -188,6 +190,7 @@ CGPoint KeepControlInside(CGPoint center, CGSize size, CGRect area) {
 
     _stats = [PerformanceHUD new];
     _stats.hidden = [NSUserDefaults.standardUserDefaults boolForKey:kHideStatsPreference];
+    _bodies = [BodyStatusView new];
     _shaderBanner = [UILabel new];
     _shaderBanner.backgroundColor = [UIColor colorWithWhite:0.045 alpha:0.60];
     _shaderBanner.textColor = [UIColor colorWithWhite:0.98 alpha:0.96];
@@ -199,6 +202,7 @@ CGPoint KeepControlInside(CGPoint center, CGSize size, CGRect area) {
     _shaderBanner.hidden = YES;
     [self addSubview:_shaderBanner];
     [self addSubview:_stats];
+    [self addSubview:_bodies];
 
     // Covers the game while the recorded shaders and pipelines are rebuilt before its first draw.
     _prebuildScreen = [UIView new];
@@ -430,7 +434,6 @@ CGPoint KeepControlInside(CGPoint center, CGSize size, CGRect area) {
   const CGFloat displayX = toolbarRight - 112;
   _stats.frame = CGRectMake(CGRectGetMinX(safe) + 8, top, PerformanceHUD.size.width,
                             PerformanceHUD.size.height);
-  _shaderBanner.frame = CGRectMake(CGRectGetMidX(safe) - 100, top, 200, 26);
   _prebuildScreen.frame = self.bounds;
   const CGFloat middle = CGRectGetMidY(self.bounds);
   const CGFloat barWidth = std::min<CGFloat>(360, CGRectGetWidth(safe) - 80);
@@ -445,6 +448,17 @@ CGPoint KeepControlInside(CGPoint center, CGSize size, CGRect area) {
   const CGFloat panelWidth = std::min<CGFloat>(320, panelRight - CGRectGetMaxX(_stats.frame) - 8);
   _transparencyPanel.frame = CGRectMake(panelRight - panelWidth, top, panelWidth, 44);
   _transparencyLabel.frame = CGRectMake(12, 0, 92, 44);
+
+  // In the middle of the screen, or as near to it as the panels beside it allow.
+  const CGFloat bodiesLeft = CGRectGetMaxX(_stats.frame) + 8;
+  const CGFloat bodiesRight = displayX - 140;
+  const CGSize bodies = [_bodies sizeForWidth:bodiesRight - bodiesLeft];
+  const CGFloat bodiesX = std::max(bodiesLeft, std::min(CGRectGetMidX(safe) - bodies.width / 2,
+                                                        bodiesRight - bodies.width));
+  _bodies.frame = CGRectMake(bodiesX, top, bodies.width, bodies.height);
+  _bodies.alpha = _editingLayout ? 0 : 1;  // The editor has its own panel there.
+  const CGFloat bannerTop = _bodies.hidden ? top : CGRectGetMaxY(_bodies.frame) + 6;
+  _shaderBanner.frame = CGRectMake(CGRectGetMidX(safe) - 100, bannerTop, 200, 26);
   _transparencySlider.frame = CGRectMake(112, 0, std::max<CGFloat>(0, panelWidth - 126), 44);
 
   const touch::Layout layout = touch::DefaultLayout(
@@ -772,6 +786,9 @@ CGPoint KeepControlInside(CGPoint center, CGSize size, CGRect area) {
   const auto now = Clock::now();
   if (now - _lastGamepadCheck >= 100ms) {
     [self updateTouchGamepad];
+    if ([_bodies refresh]) {
+      [self setNeedsLayout];
+    }
     if ([self updatePrebuildScreen:now]) {
       _shaderBanner.hidden = YES;
     } else {
