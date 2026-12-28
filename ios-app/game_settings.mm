@@ -23,6 +23,8 @@
 
 // In game_fixes.cpp.
 extern std::atomic<bool> g_scene_multisampling;
+extern std::atomic<float> g_shadow_strength;
+extern std::atomic<float> g_shadow_softness;
 
 namespace {
 struct Choice {
@@ -136,6 +138,56 @@ UISwitch* MultisamplingControl() {
   return control;
 }
 
+struct ShadowChoice {
+  NSString* title;
+  float value;
+};
+
+struct ShadowOption {
+  NSString* preference;
+  std::atomic<float>& value;
+  std::span<const ShadowChoice> choices;
+};
+
+const ShadowChoice kShadowStrengths[] = {
+    {@"ปิด", 0.0f}, {@"อ่อน", 0.5f}, {@"ตามเกม", 1.0f}, {@"เข้ม", 1.8f}};
+const ShadowChoice kShadowEdges[] = {{@"นุ่ม", 1.8f}, {@"ตามเกม", 1.0f}, {@"คม", 0.4f}};
+const ShadowOption kShadowStrength = {@"ShadowStrength", g_shadow_strength, kShadowStrengths};
+const ShadowOption kShadowEdge = {@"ShadowEdge", g_shadow_softness, kShadowEdges};
+
+// The saved choice by its title, or else the game's own.
+NSUInteger ShadowIndex(const ShadowOption& option) {
+  NSString* saved = [NSUserDefaults.standardUserDefaults stringForKey:option.preference];
+  NSUInteger own = 0;
+  for (NSUInteger i = 0; i < option.choices.size(); ++i) {
+    if ([option.choices[i].title isEqualToString:saved]) {
+      return i;
+    }
+    if (option.choices[i].value == 1.0f) {
+      own = i;
+    }
+  }
+  return own;
+}
+
+UISegmentedControl* ShadowControl(const ShadowOption& option) {
+  UISegmentedControl* control = [UISegmentedControl new];
+  for (const ShadowChoice& choice : option.choices) {
+    [control insertSegmentWithTitle:choice.title
+                            atIndex:control.numberOfSegments
+                           animated:NO];
+  }
+  control.selectedSegmentIndex = ShadowIndex(option);
+  const ShadowOption* shown = &option;
+  [control addAction:[UIAction actionWithHandler:^(UIAction* action) {
+    const NSInteger index = ((UISegmentedControl*)action.sender).selectedSegmentIndex;
+    [NSUserDefaults.standardUserDefaults setObject:shown->choices[index].title
+                                            forKey:shown->preference];
+    ApplyPictureQuality();
+  }] forControlEvents:UIControlEventValueChanged];
+  return control;
+}
+
 UILabel* PictureQualityHelp() {
   UILabel* label = [UILabel new];
   label.text = @"เกมวาดภาพที่ 720p เสมอ แบบ 1080p และเต็มจอขยายภาพให้คมโดยแทบไม่กินแรงเครื่อง ส่วน MetalFX ขยายเต็มจอด้วยตัวขยายภาพของ Apple แต่เฟรมเรตลดลง";
@@ -166,6 +218,9 @@ void UseRecommendedSettings(bool keepSaved) {
   save(kPictureQualityPreference, @(profile.pictureQuality));
   save(kFxaaPreference, @(profile.fxaa));
   save(kMultisamplingPreference, @(profile.multisampling));
+  for (const ShadowOption* option : {&kShadowStrength, &kShadowEdge}) {
+    save(option->preference, @"ตามเกม");
+  }
   save(SettingKey(kGraphicsOptions[kTextureFilteringOption]), @(profile.anisotropic));
 }
 
@@ -217,11 +272,17 @@ NSString* PictureSummary() {
   const BOOL fxaa = [NSUserDefaults.standardUserDefaults boolForKey:kFxaaPreference];
   const BOOL multisampling =
       [NSUserDefaults.standardUserDefaults boolForKey:kMultisamplingPreference];
-  return [NSString stringWithFormat:@"%@%@%@", kNames[PictureQuality()], fxaa ? @" + FXAA" : @"",
-                                    multisampling ? @" + MSAA" : @""];
+  const ShadowChoice& shadow = kShadowStrengths[ShadowIndex(kShadowStrength)];
+  NSString* shadows =
+      shadow.value == 1.0f ? @"" : [NSString stringWithFormat:@" เงา: %@", shadow.title];
+  return [NSString stringWithFormat:@"%@%@%@%@", kNames[PictureQuality()], fxaa ? @" + FXAA" : @"",
+                                    multisampling ? @" + MSAA" : @"", shadows];
 }
 
 void ApplyPictureQuality() {
+  for (const ShadowOption* option : {&kShadowStrength, &kShadowEdge}) {
+    option->value = option->choices[ShadowIndex(*option)].value;
+  }
   g_scene_multisampling =
       !UsesMetalDriver() ||
       [NSUserDefaults.standardUserDefaults boolForKey:kMultisamplingPreference];
@@ -405,6 +466,8 @@ UIView* CreateGameSettingsPanel(BOOL beforeLaunch, BOOL showHUD,
     AddSettingRow(rows, @"ลบรอยหยัก (FXAA)", FxaaControl());
     AddSettingRow(rows, @"ลบรอยหยักแบบละเอียด (MSAA ของเกม กินแรงมาก)", MultisamplingControl());
   }
+  AddSettingRow(rows, @"ความเข้มของเงา", ShadowControl(kShadowStrength));
+  AddSettingRow(rows, @"ขอบเงา", ShadowControl(kShadowEdge));
   auto& registry = rex::GetSettingsRegistry();
   for (const GraphicsOption& option : kGraphicsOptions) {
     if (metal && !option.metal) {
