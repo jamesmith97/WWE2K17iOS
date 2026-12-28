@@ -21,7 +21,7 @@ inline UISwitch* Control(bool defaultValue) {
 
 inline UILabel* Help() {
   UILabel* label = [UILabel new];
-  label.text = @"มีผลหลังปิดเกมสนิทแล้วเปิดใหม่ ช่วยลดอาการภาพหยุดในฉากใหม่ แต่บางเอฟเฟกต์อาจขึ้นช้าหรือเพี้ยนชั่วครู่";
+  label.text = @"ช่วยลดอาการภาพหยุดในฉากใหม่ แต่บางเอฟเฟกต์อาจขึ้นช้าหรือเพี้ยนชั่วครู่";
   label.font = [UIFont preferredFontForTextStyle:UIFontTextStyleFootnote];
   label.textColor = UIColor.secondaryLabelColor;
   label.numberOfLines = 0;

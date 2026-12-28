@@ -92,8 +92,8 @@ const Choice* SavedChoice(const GraphicsOption& option) {
 
 namespace {
 // The game always draws at 720p. The larger outputs are made from that picture with a sharp filter,
-// or with MetalFX, which took about 3.5 ms of each frame on an iPhone 14 Pro Max.
-constexpr NSInteger kPictureQualities = 4;
+// which costs far less than MetalFX: that took about 3.5 ms of each frame on an iPhone 14 Pro Max.
+constexpr NSInteger kPictureQualities = 3;
 NSString* const kPictureQualityPreference = @"PictureQuality";
 
 NSInteger PictureQuality() {
@@ -103,7 +103,7 @@ NSInteger PictureQuality() {
 
 UISegmentedControl* PictureQualityControl() {
   UISegmentedControl* control = [[UISegmentedControl alloc]
-      initWithItems:@[@"720p", @"1080p", @"เต็มจอ", @"MetalFX"]];
+      initWithItems:@[@"720p", @"1080p", @"เต็มจอ"]];
   control.selectedSegmentIndex = PictureQuality();
   [control addAction:[UIAction actionWithHandler:^(UIAction* action) {
     [NSUserDefaults.standardUserDefaults
@@ -202,7 +202,7 @@ UISegmentedControl* LevelControl(const LevelOption& option) {
 
 UILabel* PictureQualityHelp() {
   UILabel* label = [UILabel new];
-  label.text = @"เกมวาดภาพที่ 720p เสมอ แบบ 1080p และเต็มจอขยายภาพให้คมโดยแทบไม่กินแรงเครื่อง ส่วน MetalFX ขยายเต็มจอด้วยตัวขยายภาพของ Apple แต่เฟรมเรตลดลง";
+  label.text = @"เกมวาดภาพที่ 720p เสมอ แบบ 1080p และเต็มจอขยายภาพให้คมโดยแทบไม่กินแรงเครื่อง";
   label.font = [UIFont preferredFontForTextStyle:UIFontTextStyleFootnote];
   label.textColor = UIColor.secondaryLabelColor;
   label.numberOfLines = 0;
@@ -281,8 +281,7 @@ NSString* PictureSummary() {
   if (!UsesMetalDriver()) {
     return @"720p";
   }
-  static NSString* const kNames[] = {@"720p", @"720p → 1080p", @"720p → เต็มจอ",
-                                      @"720p → เต็มจอ (MetalFX)"};
+  static NSString* const kNames[] = {@"720p", @"720p → 1080p", @"720p → เต็มจอ"};
   const BOOL fxaa = [NSUserDefaults.standardUserDefaults boolForKey:kFxaaPreference];
   const BOOL multisampling =
       [NSUserDefaults.standardUserDefaults boolForKey:kMultisamplingPreference];
@@ -315,12 +314,12 @@ void ApplyPictureQuality() {
   uint32_t height = 720;
   if (quality == 1) {
     height = 1080;
-  } else if (quality >= 2) {
+  } else if (quality == 2) {
     // The screen's short side, up to twice the game's height, as far as the picture gains from it.
     const CGSize screen = UIScreen.mainScreen.nativeBounds.size;
     height = std::clamp<uint32_t>(uint32_t(std::min(screen.width, screen.height)), 720, 1440);
   }
-  setOutput(height, quality == 3 ? 2 : quality != 0);
+  setOutput(height, quality != 0);
   if (const auto setFxaa = MetalFunction<void (*)(bool)>("RexMetalSetFxaa")) {
     setFxaa([NSUserDefaults.standardUserDefaults boolForKey:kFxaaPreference]);
   }
@@ -357,7 +356,19 @@ void AppendGraphicsPreferences(std::vector<std::string>& arguments) {
 }
 
 namespace {
-void AddSettingRow(UIStackView* rows, NSString* title, UIControl* control) {
+UILabel* RestartTag(NSString* text) {
+  UILabel* tag = [UILabel new];
+  tag.text = text;
+  tag.font = [UIFont preferredFontForTextStyle:UIFontTextStyleCaption1];
+  tag.textColor = UIColor.systemOrangeColor;
+  tag.numberOfLines = 0;
+  return tag;
+}
+
+NSString* const kRestartText = @"↻ มีผลเมื่อเปิดเกมใหม่";
+
+// With restart, the row says that a change waits for the game's next start.
+void AddSettingRow(UIStackView* rows, NSString* title, UIControl* control, bool restart = false) {
   UILabel* label = [UILabel new];
   label.text = title;
   label.font = [UIFont preferredFontForTextStyle:UIFontTextStyleSubheadline];
@@ -365,7 +376,13 @@ void AddSettingRow(UIStackView* rows, NSString* title, UIControl* control) {
   label.numberOfLines = 0;
   [control setContentCompressionResistancePriority:UILayoutPriorityRequired
                                             forAxis:UILayoutConstraintAxisHorizontal];
-  UIStackView* row = [[UIStackView alloc] initWithArrangedSubviews:@[label, control]];
+  UIStackView* texts = [[UIStackView alloc] initWithArrangedSubviews:@[label]];
+  texts.axis = UILayoutConstraintAxisVertical;
+  if (restart) {
+    [texts addArrangedSubview:RestartTag(kRestartText)];
+    control.accessibilityHint = kRestartText;
+  }
+  UIStackView* row = [[UIStackView alloc] initWithArrangedSubviews:@[texts, control]];
   row.spacing = 12;
   row.alignment = UIStackViewAlignmentCenter;
   [row.heightAnchor constraintGreaterThanOrEqualToConstant:44].active = YES;
@@ -481,6 +498,9 @@ UIView* CreateGameSettingsPanel(BOOL beforeLaunch, BOOL showHUD,
     [rows.widthAnchor constraintEqualToAnchor:scroll.frameLayoutGuide.widthAnchor],
   ]];
 
+  [rows addArrangedSubview:RestartTag(
+      beforeLaunch ? @"ตั้งก่อนกดเล่น มีผลทุกข้อ ข้อที่มีป้าย ↻ ถ้าเปลี่ยนระหว่างเล่นต้องเปิดเกมใหม่"
+                   : @"ทุกข้อมีผลทันที ยกเว้นข้อที่มีป้าย ↻ ต้องปิดเกมแล้วเปิดใหม่")];
   const bool metal = UsesMetalDriver();
   if (metal) {
     // While playing, what has to be reached quickly comes first.
@@ -514,19 +534,16 @@ UIView* CreateGameSettingsPanel(BOOL beforeLaunch, BOOL showHUD,
       selected = saved ? saved->value : (*setting)->GetText();
     }
     NSString* title = [NSString stringWithUTF8String:option.title];
-    if (option.restart && !beforeLaunch) {
-      title = [title stringByAppendingString:@" (มีผลเมื่อเปิดใหม่)"];
-    }
-    AddSettingRow(rows, title, GraphicsControl(option, selected, beforeLaunch));
+    AddSettingRow(rows, title, GraphicsControl(option, selected, beforeLaunch), option.restart);
   }
 
   if (metal && beforeLaunch) {
-    AddSettingRow(rows, @"ใช้ไฟล์ Mods", ModsControl());
-    AddSettingRow(rows, @"ดึงพื้นผิวของเกม", TextureDumpControl());
+    AddSettingRow(rows, @"ใช้ไฟล์ Mods", ModsControl(), true);
+    AddSettingRow(rows, @"ดึงพื้นผิวของเกม", TextureDumpControl(), true);
     [rows addArrangedSubview:ModsHelp()];
   }
   AddSettingRow(rows, @"สร้างเชเดอร์เบื้องหลัง",
-                background_shaders::Control(wwe2k17::kBackgroundByDefault));
+                background_shaders::Control(wwe2k17::kBackgroundByDefault), true);
   if (!beforeLaunch) {
     [rows addArrangedSubview:background_shaders::Help()];
   }
