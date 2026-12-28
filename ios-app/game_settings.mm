@@ -539,6 +539,9 @@ UIView* CreateGameSettingsPanel(BOOL beforeLaunch, BOOL showHUD,
   if (metal && beforeLaunch) {
     AddSettingRow(rows, @"ใช้ไฟล์ Mods", ModsControl(), true);
     [rows addArrangedSubview:ModsHelp()];
+    for (NSString* name in ModNames()) {
+      AddSettingRow(rows, [@"มอด: " stringByAppendingString:name], ModControl(name), true);
+    }
   }
   AddSettingRow(rows, @"สร้างเชเดอร์เบื้องหลัง",
                 background_shaders::Control(wwe2k17::kBackgroundByDefault), true);

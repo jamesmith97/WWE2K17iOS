@@ -92,6 +92,8 @@ int main(int argc, char** argv) {
     if (launcher) {
       disc = [launcher waitForPlay].fileSystemRepresentation;
     }
+    ApplyMods(documents);
+    disc = GameWithMods(documents, disc);
     std::vector<std::string> settings{
         "--app.root=" + root,
         "--title.game_root=" + disc,
@@ -105,7 +107,6 @@ int main(int argc, char** argv) {
     };
     AppendGraphicsDriver(settings);
     AppendGraphicsPreferences(settings);
-    ApplyMods(documents);
     for (int i = 1; i < argc; ++i) {
       settings.emplace_back(argv[i]);
     }
