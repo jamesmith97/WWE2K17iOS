@@ -30,6 +30,14 @@ void Destroyed(const void* texture);
 // At every draw's texture requests. True if a picture finished loading, which changes views.
 bool Poll();
 
+// Pictures read from files so far, the memory they took, and how many wait to be read.
+struct Loads {
+  uint64_t pictures = 0;
+  uint64_t bytes = 0;
+  unsigned waiting = 0;
+};
+Loads Counted();
+
 // The id<MTLTexture>, not retained, to use in place of a view of the texture, or null. `swizzle` is
 // four MTLTextureSwizzle bytes. The view is a 2D array of one.
 void* View(const void* texture, const uint8_t* swizzle);

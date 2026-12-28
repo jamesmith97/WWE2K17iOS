@@ -9,6 +9,7 @@
 #endif
 
 #include <algorithm>
+#include <array>
 #include <atomic>
 #include <cstdio>
 #include <cstdlib>
@@ -54,6 +55,10 @@ constexpr size_t kDumpBacklog = 256 << 20;
 // Left for the game when a picture loads, and how long the GPU may still use one after its last use.
 constexpr size_t kFreeMemory = 700 << 20;
 constexpr CFTimeInterval kKeepSeconds = 2;
+// Pictures no texture uses stay, up to this many bytes and while this much memory is left: the game
+// drops and loads the same textures again within a match.
+constexpr size_t kIdleBytes = 600 << 20;
+constexpr size_t kIdleFreeMemory = 1100 << 20;
 
 struct Replacement {
   enum class State { kFile, kLoading, kReady, kFailed };
@@ -86,16 +91,23 @@ struct State {
   std::unordered_map<uint64_t, Replacement> replacements;
   std::unordered_map<const void*, Used> used;
   std::vector<Retired> retired;
+  std::vector<Replacement*> idle;  // Loaded, but in no texture's place. Oldest first.
+  size_t idleBytes = 0;
   std::string dumpFolder;
   std::unordered_set<uint64_t> dumped;
   id<MTLDevice> device = nil;
-  dispatch_queue_t loading = nullptr;
+  std::array<dispatch_queue_t, 2> loading{};  // Used in turn.
+  size_t nextLoading = 0;
   dispatch_queue_t dumping = nullptr;
 
   std::atomic<size_t> dumpBacklog{0};
   std::atomic<bool> anyFinished{false};
   std::mutex mutex;
   std::vector<Finished> finished;  // Under the mutex.
+
+  std::atomic<unsigned> waiting{0};
+  std::atomic<uint64_t> loaded{0};
+  std::atomic<uint64_t> loadedBytes{0};
 };
 
 // The hash a file's name begins with, or false.
@@ -155,9 +167,13 @@ State* Create() {
       }
     }
     state->device = MTLCreateSystemDefaultDevice();
-    state->loading = dispatch_queue_create(
-        "texture mods", dispatch_queue_attr_make_with_qos_class(DISPATCH_QUEUE_SERIAL,
-                                                                QOS_CLASS_USER_INITIATED, 0));
+    // Not in the game's way: a wrestler's pictures take a good part of a second to decode, which at
+    // a higher class can happen on a fast core that the game's threads need.
+    for (dispatch_queue_t& queue : state->loading) {
+      queue = dispatch_queue_create(
+          "texture mods", dispatch_queue_attr_make_with_qos_class(DISPATCH_QUEUE_SERIAL,
+                                                                  QOS_CLASS_UTILITY, 0));
+    }
     state->dumping = dispatch_queue_create(
         "texture dump",
         dispatch_queue_attr_make_with_qos_class(DISPATCH_QUEUE_SERIAL, QOS_CLASS_UTILITY, 0));
@@ -243,9 +259,13 @@ id<MTLTexture> Load(id<MTLDevice> device, const std::string& path, bool bgra) {
 void StartLoading(State* state, Replacement* replacement, bool bgra) {
   replacement->state = Replacement::State::kLoading;
   replacement->bgra = bgra;
-  dispatch_async(state->loading, ^{
+  ++state->waiting;
+  dispatch_async(state->loading[state->nextLoading++ % state->loading.size()], ^{
     @autoreleasepool {
       id<MTLTexture> texture = Load(state->device, replacement->path, replacement->bgra);
+      --state->waiting;
+      ++state->loaded;
+      state->loadedBytes += texture.allocatedSize;
       std::lock_guard lock(state->mutex);
       state->finished.push_back({replacement, texture});
       state->anyFinished.store(true, std::memory_order_release);
@@ -253,7 +273,35 @@ void StartLoading(State* state, Replacement* replacement, bool bgra) {
   });
 }
 
-// Gives up a texture's picture. Pictures no texture uses leave memory, after the GPU is done.
+// Takes a picture no texture uses out of memory, after the GPU is done.
+void Retire(State* state, Replacement* replacement) {
+  Retired retired{CACurrentMediaTime(), {replacement->texture}};
+  for (const auto& [swizzle, view] : replacement->views) {
+    retired.textures.push_back(view);
+  }
+  replacement->views.clear();
+  replacement->texture = nil;
+  replacement->state = Replacement::State::kFile;
+  state->retired.push_back(std::move(retired));
+}
+
+// Keeps a loaded picture that no texture uses, in the place of the ones unused for longest.
+void Keep(State* state, Replacement* replacement) {
+  state->idle.push_back(replacement);
+  state->idleBytes += replacement->texture.allocatedSize;
+  while (!state->idle.empty() &&
+         (state->idleBytes > kIdleBytes || !HasMemoryFor(kIdleFreeMemory - kFreeMemory))) {
+    Replacement* oldest = state->idle.front();
+    state->idle.erase(state->idle.begin());
+    state->idleBytes -= oldest->texture.allocatedSize;
+    Retire(state, oldest);
+    if (state->idleBytes <= kIdleBytes) {
+      break;  // Memory comes back only when the GPU is done, so one at a time.
+    }
+  }
+}
+
+// Gives up a texture's picture.
 bool Drop(State* state, Used& used) {
   Replacement* replacement = std::exchange(used.replacement, nullptr);
   if (!replacement) {
@@ -261,14 +309,7 @@ bool Drop(State* state, Used& used) {
   }
   const bool shown = replacement->texture != nil;
   if (--replacement->users == 0 && shown) {
-    Retired retired{CACurrentMediaTime(), {replacement->texture}};
-    for (const auto& [swizzle, view] : replacement->views) {
-      retired.textures.push_back(view);
-    }
-    replacement->views.clear();
-    replacement->texture = nil;
-    replacement->state = Replacement::State::kFile;
-    state->retired.push_back(std::move(retired));
+    Keep(state, replacement);
   }
   return shown;
 }
@@ -335,7 +376,10 @@ bool Loaded(const void* texture, uint64_t hash, const GuestLevel& level) {
   bool changed = Drop(state, used);
   if (replacement) {
     used.replacement = replacement;
-    ++replacement->users;
+    if (replacement->users++ == 0 && replacement->texture) {
+      std::erase(state->idle, replacement);
+      state->idleBytes -= replacement->texture.allocatedSize;
+    }
     if (replacement->state == Replacement::State::kFile) {
       StartLoading(state, replacement, level.format == texture_files::Format::kBgra8);
     }
@@ -381,17 +425,23 @@ bool Poll() {
   for (const Finished& item : finished) {
     if (!item.texture) {
       item.replacement->state = Replacement::State::kFailed;
-    } else if (!item.replacement->users) {
-      // The game was done with the texture first.
-      [item.texture release];
-      item.replacement->state = Replacement::State::kFile;
     } else {
       item.replacement->texture = item.texture;
       item.replacement->state = Replacement::State::kReady;
-      changed = true;
+      if (item.replacement->users) {
+        changed = true;
+      } else {
+        // The game was done with the texture first.
+        Keep(state, item.replacement);
+      }
     }
   }
   return changed;
+}
+
+Loads Counted() {
+  State* state = Current();
+  return state ? Loads{state->loaded, state->loadedBytes, state->waiting} : Loads{};
 }
 
 void* View(const void* texture, const uint8_t* swizzle) {

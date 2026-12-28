@@ -1,7 +1,11 @@
 // ReXGlue graphics driver that runs the XeniOS Metal renderer. The renderer is built from its own
 // sources against the stand-in emulator headers in shim/, and this file is the host behind them.
 
+#include <dlfcn.h>
 #include <mach/mach.h>
+#include <sys/resource.h>
+#include <time.h>
+#include <unistd.h>
 #include <algorithm>
 #include <unordered_map>
 #include <string>
@@ -58,6 +62,7 @@
 #include "sharp_upscale.h"
 #include "imgui_overlay.h"
 #include "pass_timing.h"
+#include "texture_mods.h"
 #if TARGET_OS_IPHONE
 #include "xenia/ui/ios/game/surface_ios.h"
 #else
@@ -363,6 +368,56 @@ void ReportThreadTime(double seconds) {
   REXGPU_INFO("Metal: thread time {}", text);
 }
 
+// What the process had done by some moment. The difference across a long frame tells what held it up.
+struct Work {
+  uint64_t command_thread_ns = 0;
+  uint64_t process_ns = 0;
+  uint64_t gpu_ns = 0;
+  uint64_t gpu_wait_ticks = 0;
+  uint64_t compiled = 0;
+  uint64_t read_bytes = 0;
+  uint64_t written_bytes = 0;
+  uint64_t page_ins = 0;
+  texture_mods::Loads mods;
+};
+
+Work WorkSoFar() {
+  Work work;
+  work.command_thread_ns = clock_gettime_nsec_np(CLOCK_THREAD_CPUTIME_ID);
+  work.process_ns = clock_gettime_nsec_np(CLOCK_PROCESS_CPUTIME_ID);
+  work.gpu_ns = xe::gpu::metal::gpu_timing.busy_ns.load(std::memory_order_relaxed);
+  work.gpu_wait_ticks = xe::gpu::metal::gpu_timing.wait_ticks.load(std::memory_order_relaxed);
+  work.compiled = xe::gpu::metal::compile_activity.finished.load(std::memory_order_relaxed);
+  work.mods = texture_mods::Counted();
+  // The iOS SDK has the structure but not the function's declaration.
+  using ResourceUsage = int (*)(int, int, rusage_info_t*);
+  static const auto resource_usage =
+      reinterpret_cast<ResourceUsage>(dlsym(RTLD_DEFAULT, "proc_pid_rusage"));
+  rusage_info_v2 usage{};
+  if (resource_usage &&
+      resource_usage(getpid(), RUSAGE_INFO_V2, reinterpret_cast<rusage_info_t*>(&usage)) == 0) {
+    work.read_bytes = usage.ri_diskio_bytesread;
+    work.written_bytes = usage.ri_diskio_byteswritten;
+    work.page_ins = usage.ri_pageins;
+  }
+  return work;
+}
+
+void ReportLongFrame(double frame_ms, const Work& before, const Work& after) {
+  const auto ms = [](uint64_t from, uint64_t to) { return double(to - from) * 1e-6; };
+  const double waited_ms = double(after.gpu_wait_ticks - before.gpu_wait_ticks) * 1000.0 /
+                           double(xe::Clock::QueryHostTickFrequency());
+  REXGPU_INFO("Metal: a frame took {:.0f} ms: command thread {:.0f} ms busy, {:.0f} ms waiting on "
+              "the GPU; all threads {:.0f} ms; GPU {:.0f} ms; {} compiles; read {} KB, wrote {} KB, "
+              "{} page-ins; mods read {} pictures, {} MB, {} waiting",
+              frame_ms, ms(before.command_thread_ns, after.command_thread_ns), waited_ms,
+              ms(before.process_ns, after.process_ns), ms(before.gpu_ns, after.gpu_ns),
+              after.compiled - before.compiled, (after.read_bytes - before.read_bytes) >> 10,
+              (after.written_bytes - before.written_bytes) >> 10, after.page_ins - before.page_ins,
+              after.mods.pictures - before.mods.pictures,
+              (after.mods.bytes - before.mods.bytes) >> 20, after.mods.waiting);
+}
+
 void OnGuestOutputRefreshed() {
   // Only the renderer's command thread comes here.
   // Every report says where the period's time went, so that a drop can be told apart: a few long
@@ -383,6 +438,14 @@ void OnGuestOutputRefreshed() {
   if (frame_ms > 50.0) {
     ++late_frames;
   }
+  static Work last_work;
+  static uint32_t long_frames = 0;
+  const Work work = WorkSoFar();
+  // A few of each report period: loading screens have many.
+  if (frame_ms > 60.0 && ++long_frames <= 8) {
+    ReportLongFrame(frame_ms, last_work, work);
+  }
+  last_work = work;
   const bool report = ++frames == kReportFrames;
   pass_timing::OnFrame(report);
   if (report) {
@@ -409,6 +472,7 @@ void OnGuestOutputRefreshed() {
                 stored.storage_loading ? " (still loading)" : "", stored.queued - stored.finished);
     frames = 0;
     late_frames = 0;
+    long_frames = 0;
     longest_ms = 0.0;
     period_start = now;
     last_busy_ns = busy_ns;
