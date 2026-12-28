@@ -53,6 +53,8 @@ jobs:
           "$RUNNER_TEMP/device_profile_test"
           c++ -std=c++20 tests/game_files_test.cpp -lz -o "$RUNNER_TEMP/game_files_test"
           "$RUNNER_TEMP/game_files_test"
+          c++ -std=c++20 tests/mod_files_test.cpp -o "$RUNNER_TEMP/mod_files_test"
+          "$RUNNER_TEMP/mod_files_test"
 
       - name: Translate the game
         id: translate

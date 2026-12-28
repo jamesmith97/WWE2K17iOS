@@ -29,7 +29,7 @@ namespace {
 
 // A picked disc image while it is unpacked. Files does not show the name.
 NSString* const kImportName = @".import.iso";
-// The unpacked game, in the app's own folder, where the player can put mods.
+// The unpacked game, in the app's own folder.
 NSString* const kGameFolder = @"Game";
 NSString* const kContact = @"https://www.facebook.com/share/1Er6mhTZPo/?mibextid=wwXIfr";
 // Left free on the phone after unpacking.
@@ -893,7 +893,7 @@ size_t RecordedShaders() {
   }
   UIAlertController* menu = [UIAlertController
       alertControllerWithTitle:@"ไฟล์เกม"
-                       message:@"ลง mods: เปิดแอปไฟล์ > ใน iPhone ของฉัน > WWE 2K17 > Game แล้ววางไฟล์ทับชื่อเดิม"
+                       message:@"ลง mods: เปิดแอปไฟล์ > ใน iPhone ของฉัน > WWE 2K17 > Mods แล้ววางโฟลเดอร์มอด ไม่ต้องทับไฟล์ใน Game"
                 preferredStyle:UIAlertControllerStyleActionSheet];
   const auto add = [&](NSString* title, UIAlertActionStyle style, void (^action)(void)) {
     [menu addAction:[UIAlertAction actionWithTitle:title style:style
