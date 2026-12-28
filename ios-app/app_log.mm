@@ -76,8 +76,12 @@ void NoteCrashes() {
 }
 
 void NoteEvents() {
-  const std::array<std::pair<NSNotificationName, NSString*>, 5> events{{
+  const std::array<std::pair<NSNotificationName, NSString*>, 9> events{{
       {UIApplicationDidReceiveMemoryWarningNotification, @"memory warning"},
+      {UIApplicationWillResignActiveNotification, @"something over the app"},
+      {UIApplicationDidBecomeActiveNotification, @"in use again"},
+      {UIApplicationUserDidTakeScreenshotNotification, @"screenshot"},
+      {NSProcessInfoPowerStateDidChangeNotification, @"low power mode changed"},
       {UIApplicationDidEnterBackgroundNotification, @"in the background"},
       {UIApplicationWillEnterForegroundNotification, @"back in front"},
       {UIApplicationWillTerminateNotification, @"closing"},

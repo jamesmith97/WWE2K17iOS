@@ -241,6 +241,8 @@ Measured on an iPhone Duo with the direct Metal driver. The driver writes one li
 
 With each of those lines the driver also times every GPU pass of one frame with the GPU's own timestamps ([pass_timing.mm](metal-driver/pass_timing.mm)). It writes how much of the frame went to drawing, to compute and copies, and to nothing, then the costliest kinds of pass: vertex (or compute) and fragment time, how many there were, the function that started them, and a render pass's size, samples and formats.
 
+When no frame comes for 90 ms, and again at 200 ms, the log says what every thread was at ([stall_trace.mm](metal-driver/stall_trace.mm)), at most once in 4 seconds.
+
 **iPhone 14 Pro Max, 19 minutes in all, 12 of them a match.** The menus ran at 60.0 FPS with the GPU 9–34% busy. The match ran at 37–55 FPS with the GPU 84–97% busy at thermal state 2, so on this phone the GPU sets the speed. With no shader store in the app, the first match load had pauses of up to 1.7 s while shaders were compiled. The app stayed under 2 GB and did not crash.
 
 **First launch after a clean install, about 5.5 minutes** (title, menus, one One on One match). The phone was at thermal state 0 and reached 1 for the last 7 windows. The app carried a store of 190 shaders and 454 pipelines recorded on macOS.

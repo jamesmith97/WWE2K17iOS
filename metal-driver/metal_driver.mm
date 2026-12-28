@@ -62,6 +62,7 @@
 #include "sharp_upscale.h"
 #include "imgui_overlay.h"
 #include "pass_timing.h"
+#include "stall_trace.h"
 #include "texture_mods.h"
 #if TARGET_OS_IPHONE
 #include "xenia/ui/ios/game/surface_ios.h"
@@ -448,6 +449,7 @@ void OnGuestOutputRefreshed() {
   last_work = work;
   const bool report = ++frames == kReportFrames;
   pass_timing::OnFrame(report);
+  stall_trace::OnFrame();
   if (report) {
     const double seconds = std::chrono::duration<double>(now - period_start).count();
     const uint64_t busy_ns = xe::gpu::metal::gpu_timing.busy_ns.load(std::memory_order_relaxed);

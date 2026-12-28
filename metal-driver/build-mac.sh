@@ -31,6 +31,8 @@ eval /usr/bin/c++ -x objective-c++ -fblocks -I$D/shim $FLAGS -I$OBJ -Wno-error -
 eval /usr/bin/c++ -x objective-c++ -fblocks -I$D/shim $FLAGS -I$OBJ -Wno-error -c $D/sharp_upscale.mm -o $OBJ/sharp_upscale.o
 # Timing of the GPU passes.
 eval /usr/bin/c++ -x objective-c++ -fblocks -I$D/shim $FLAGS -std=gnu++23 -I$SDK/include -Wno-error -c $D/pass_timing.mm -o $OBJ/pass_timing.o
+# What the threads were at in a long stall.
+eval /usr/bin/c++ -x objective-c++ -fblocks -I$D/shim $FLAGS -std=gnu++23 -I$SDK/include -Wno-error -c $D/stall_trace.mm -o $OBJ/stall_trace.o
 # The player's own pictures in place of the game's textures.
 eval /usr/bin/c++ -x objective-c++ -fblocks -I$D/shim $FLAGS -std=gnu++23 -I$SDK/include -I$XS/third_party -Wno-error -c $D/texture_mods.mm -o $OBJ/texture_mods.o
 # XeniOS sources that call these. The objects replace those recompile.py made of the same sources.
