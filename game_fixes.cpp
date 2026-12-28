@@ -35,7 +35,7 @@ void StoreWord(uint8_t* base, uint32_t address, uint32_t value) {
 }  // namespace
 
 // Whether the game's scenes keep the multisampling they ask for. The app's settings change it at
-// any time.
+// any time; turned on, it starts with the next scene.
 std::atomic<bool> g_scene_multisampling{true};
 
 // How dark the shadows are: the light left in a full shadow is raised to this power, so 1 is as the
@@ -47,30 +47,38 @@ std::atomic<float> g_shadow_softness{1.0f};
 // The share of the crowd to draw, 0 to 1.
 std::atomic<float> g_crowd_share{1.0f};
 
-// Draw-list command that chooses the scene's multisampling: +16 in the command is 0 for none, 1
-// for 2x, 2 for 4x. The game asks for 4x in entrances and changes between the three in matches. The
-// console's 10 MB of EDRAM holds a multisampled 1280x720 only in parts, so the game draws the scene
-// twice for 2x and four times for 4x (the tables at 82062890 and 82062F90), which made it the
-// costliest part of a frame. Without multisampling it is one part, a case the game uses itself.
+// Prepares a frame for the scene mode at +16 of the object in 83764A78. The mode sets the
+// multisampling and the steps that go with it: 0 is none and no steps; 1 and 2 are 2x and 4x in a
+// plain scene; 3 and 4, 5 and 6, and 7 and 8 are 2x and 4x with other steps. The console's 10 MB of
+// EDRAM holds a multisampled 1280x720 only in parts, so the game draws the scene twice for 2x and
+// four times for 4x (the tables at 82062890 and 82062F90), which made it the costliest part of a
+// frame. The game itself falls from 2 to 1 to 0 when the GPU is behind (8274A758).
 //
-// The choice goes to +320 of the display object at 8378FFF8. When it differs from what the render
-// target was made with, sub_82A55A50 makes a new one at the end of the frame.
-REX_EXTERN(__imp__sub_82A64C60);
-REX_HOOK_RAW(sub_82A64C60) {
-  constexpr uint32_t kDisplay = 0x8378FFF8;
-  constexpr uint32_t kMultisampling = 320;
-  __imp__sub_82A64C60(ctx, base);
-  const uint32_t field = LoadWord(base, kDisplay) + kMultisampling;
+// The multisampling can't be taken away on its own: the steps clear and resolve render targets that
+// exist only with it, and without them the clear (82AD9958) reads a null surface. So this chooses
+// another of the game's modes: 0 for a plain scene, and 2x with the same steps for the others. The
+// game sets the mode again with the next scene, so putting multisampling back waits for that.
+REX_EXTERN(__imp__sub_8274AA08);
+REX_HOOK_RAW(sub_8274AA08) {
+  constexpr uint32_t kMode = 16;
+  const uint32_t field = ctx.r3.u32 + kMode;
   const uint32_t asked = LoadWord(base, field);
-  const uint32_t given = g_scene_multisampling.load(std::memory_order_relaxed) ? asked : 0;
+  uint32_t given = asked;
+  if (!g_scene_multisampling.load(std::memory_order_relaxed)) {
+    if (asked == 1 || asked == 2) {
+      given = 0;
+    } else if (asked == 4 || asked == 6 || asked == 8) {
+      given = asked - 1;
+    }
+  }
   if (given != asked) {
     StoreWord(base, field, given);
   }
   static std::atomic<uint32_t> last{UINT32_MAX};
   if (last.exchange(asked << 8 | given, std::memory_order_relaxed) != (asked << 8 | given)) {
-    REXLOG_INFO("Scene multisampling: the game asks for {}x, gets {}x", 1u << (asked & 3),
-                1u << (given & 3));
+    REXLOG_INFO("Scene mode: the game asks for {}, gets {}", asked, given);
   }
+  __imp__sub_8274AA08(ctx, base);
 }
 
 // The game's shadow object (8274D6D8 fills it from the arena's "ShadowRate" and "SelfShadowRate")

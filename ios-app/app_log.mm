@@ -28,13 +28,27 @@ int g_file = -1;
 NSURL* g_url = nil;
 NSURL* g_backup = nil;
 
+// A name and a value as 16 hex digits, safe inside a signal handler.
+void WriteHex(const char* name, uint64_t value) {
+  char digits[16];
+  for (int i = 0; i < 16; ++i) {
+    digits[i] = "0123456789abcdef"[value >> (60 - 4 * i) & 15];
+  }
+  write(g_file, name, strlen(name));
+  write(g_file, digits, sizeof(digits));
+}
+
 // Only functions that are safe inside a signal handler, with backtrace, which has been called once
 // before so that it has nothing left to load.
-void WriteCrash(int signalNumber, siginfo_t*, void*) {
+void WriteCrash(int signalNumber, siginfo_t* info, void* context) {
   char line[] = "CRASH signal 00\n";
   line[13] = char('0' + signalNumber / 10 % 10);
   line[14] = char('0' + signalNumber % 10);
   write(g_file, line, sizeof(line) - 1);
+  WriteHex("at address 0x", reinterpret_cast<uint64_t>(info->si_addr));
+  const auto& state = static_cast<ucontext_t*>(context)->uc_mcontext->__ss;
+  WriteHex(", code 0x", __darwin_arm_thread_state64_get_pc(state));
+  write(g_file, "\n", 1);
   void* frames[64];
   backtrace_symbols_fd(frames, backtrace(frames, 64), g_file);
   // On return the fault happens again, or abort goes on, and iOS makes its own report.
