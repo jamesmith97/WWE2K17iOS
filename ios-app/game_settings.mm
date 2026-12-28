@@ -338,6 +338,8 @@ void AppendGraphicsPreferences(std::vector<std::string>& arguments) {
     // them, in place of 32 MB: a heap goes back to the system only once nothing is left in it.
     options += "--texture_cache_memory_limit_soft=256 --texture_cache_memory_limit_soft_lifetime=10 "
                "--metal_heap_min_bytes=16777216 ";
+    // A draw waits for a shader that was not compiled before.
+    options += "--metal_compile_thread_qos=user-initiated ";
     if (device::IsShortOfMemory(NSProcessInfo.processInfo.physicalMemory)) {
       options += "--texture_cache_memory_limit_hard=640 ";  // In place of 768.
     }

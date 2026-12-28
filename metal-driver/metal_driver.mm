@@ -706,13 +706,18 @@ class MetalDriver final : public rex::gpu::IXenosGraphicsDriver {
     if (!window_) {
       return false;
     }
-    app_context_->Pump();
+    // The host's thread has no autorelease pool, here or in EndPresent().
+    @autoreleasepool {
+      app_context_->Pump();
+    }
     return true;
   }
   void EndPresent() override {
     if (window_) {
       // The draw data lives only until the host's next overlay frame, so it is drawn now.
-      window_->Paint(overlay_drawer_.HasDrawData());
+      @autoreleasepool {
+        window_->Paint(overlay_drawer_.HasDrawData());
+      }
     }
     overlay_drawer_.SetDrawData(nullptr);
   }

@@ -10,17 +10,43 @@
  #if !XE_PLATFORM_IOS
  #include "xenia/ui/surface_mac.h"
  #endif
-@@ -354,6 +357,9 @@
+@@ -68,6 +71,24 @@
+             "set above the display refresh rate.",
+             "Metal");
+ 
++extern "C" void* objc_autoreleasePoolPush(void);
++extern "C" void objc_autoreleasePoolPop(void* pool);
++
++namespace {
++// The threads that paint and that copy the finished picture have no pool of
++// their own: without this, what Metal autoreleases for a frame is never freed.
++class FramePool {
++ public:
++  FramePool() : pool_(objc_autoreleasePoolPush()) {}
++  ~FramePool() { objc_autoreleasePoolPop(pool_); }
++  FramePool(const FramePool&) = delete;
++  FramePool& operator=(const FramePool&) = delete;
++
++ private:
++  void* pool_;
++};
++}  // namespace
++
+ namespace xe {
+ namespace ui {
+ namespace metal {
+@@ -354,6 +375,10 @@
  }
  
  Presenter::PaintResult MetalPresenter::PaintAndPresentImpl(bool execute_ui_drawers) {
++  FramePool frame_pool;
 +  if (host_pause::Paused()) {
 +    return PaintResult::kNotPresented;
 +  }
    if (!metal_layer_) {
      XELOGW("Metal PaintAndPresentImpl called without connected surface");
      return PaintResult::kNotPresented;
-@@ -628,8 +634,13 @@
+@@ -628,8 +653,13 @@
      scissor.height = drawable_height;
      [render_encoder setScissorRect:scissor];
  
@@ -36,7 +62,15 @@
      [render_encoder setVertexBytes:&constants length:sizeof(constants) atIndex:0];
      [render_encoder setFragmentBytes:&fragment_constants
                                length:sizeof(fragment_constants)
-@@ -1630,6 +1641,11 @@
+@@ -1308,6 +1338,7 @@
+                                               uint32_t source_width, uint32_t source_height,
+                                               bool force_swap_rb, bool use_pwl_gamma_ramp,
+                                               uint32_t color_space, uint64_t* submission_out) {
++  FramePool frame_pool;
+   if (!source_texture || !dest_texture) {
+     XELOGE("MetalPresenter::CopyTextureToGuestOutput: Invalid textures");
+     return false;
+@@ -1630,6 +1661,11 @@
            (gamma_dest_texture.textureType == MTLTextureType2DArray)
                ? (id<MTLComputePipelineState>)copy_texture_convert_pipeline_2d_array_
                : (id<MTLComputePipelineState>)copy_texture_convert_pipeline_2d_;
