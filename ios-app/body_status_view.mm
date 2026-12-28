@@ -3,14 +3,63 @@
 #include "../body_status.h"
 
 #include <algorithm>
+#include <cstddef>
+#include <iterator>
+#include <ranges>
+#include <span>
+#include <utility>
 #include <vector>
 
 namespace {
 constexpr CGFloat kPersonWidth = 58;
-constexpr CGFloat kHeight = 72;
-// The figure is drawn on a grid of this size.
-constexpr CGFloat kFigureWidth = 30;
-constexpr CGFloat kFigureHeight = 54;
+constexpr CGFloat kHeight = 82;
+constexpr CGFloat kFigureHeight = 64;
+
+// A wrestler from the front, 180 units tall. x counts from the middle of the body. The head, the body,
+// the hair and the trunks are the right halves of their outlines; the arm and the leg are the right.
+constexpr CGFloat kUnits = 180;
+constexpr CGPoint kHead[] = {
+    {0, 2}, {5.5, 3}, {8.6, 7.5}, {8.8, 13}, {9.8, 15.5}, {8.6, 20}, {6.8, 25}, {3.2, 28.6},
+    {0, 29.2}};
+constexpr CGPoint kBody[] = {
+    {0, 25}, {6.4, 25}, {7.2, 30}, {11.5, 33.8}, {18.5, 36.6}, {24, 39.5}, {25, 46}, {23.4, 54},
+    {22.4, 61}, {20, 70}, {18.4, 77}, {18.6, 83}, {19.8, 89}, {14.5, 95}, {8, 100}, {3, 103.5},
+    {0, 104}};
+constexpr CGPoint kArm[] = {
+    {18.6, 37.2}, {25.5, 36.6}, {32, 40}, {35.4, 47}, {35.4, 54}, {37, 61}, {37.2, 67}, {41.4, 73},
+    {44.4, 81}, {44.6, 89}, {43.8, 94.5}, {46.2, 98.5}, {46.6, 104}, {44.4, 109}, {40.4, 109.4},
+    {38, 105}, {38.4, 99}, {37.8, 94}, {35.4, 87}, {31.6, 80}, {30, 74}, {27, 67.5}, {24.8, 60},
+    {23.6, 52}, {22, 45}};
+constexpr CGPoint kLeg[] = {
+    {19.4, 87}, {23, 96}, {24.6, 107}, {23.6, 119}, {20.8, 130}, {20.8, 136}, {23, 145},
+    {21.6, 155}, {18.6, 164}, {18.8, 169}, {22, 173.5}, {22, 177}, {14, 177.6}, {10, 176},
+    {10.4, 168}, {10.4, 162}, {8.4, 152}, {7.8, 142}, {9.2, 134}, {7.6, 125}, {3.8, 113},
+    {1.2, 102.5}, {8, 96.5}, {14, 91.5}};
+constexpr CGPoint kHair[] = {
+    {0, -2}, {8, 0}, {12, 8}, {10, 13.5}, {8, 12.5}, {6.6, 8}, {3, 7}, {0, 7.4}};
+constexpr CGPoint kTrunks[] = {
+    {0, 87.5}, {10, 87}, {24, 83}, {22, 96}, {10, 106}, {0, 108}};
+constexpr CGPoint kBoot[] = {
+    {5, 146}, {15, 148.5}, {26, 146}, {26, 180}, {4, 180}};
+// The face and the muscles, each line with its mirror image.
+const std::vector<CGPoint> kLines[] = {
+    {{2, 14.8}, {4.2, 13.8}, {6.4, 14.6}},
+    {{0, 23.6}, {2.8, 23.2}},
+    {{1.2, 55}, {7, 57.8}, {14, 57}, {20.5, 51.5}},
+    {{0, 42}, {0, 55}, {0, 82}},
+    {{2, 65}, {8, 64.4}, {10.2, 62}},
+    {{2, 72.5}, {8.6, 72}},
+    {{2, 80}, {8, 79.4}},
+    {{11.5, 60}, {11, 72}, {12, 84}},
+    {{3, 36.8}, {10, 38.6}, {18, 39}},
+    {{26, 57}, {29.6, 54.4}, {34, 53}},
+    {{30.8, 75}, {35, 72.6}, {37, 68}},
+    {{18.6, 99}, {17.6, 112}, {16.2, 124}},
+    {{10.2, 107}, {12.4, 118}, {12.8, 126}},
+    {{11, 131}, {14.6, 129.4}, {18.6, 131}},
+    {{12, 138}, {15, 139.4}, {18.4, 138}},
+    {{15.6, 142}, {17, 152}, {16, 161}},
+};
 
 // The game's own steps: above 64% of the health, down to 30%, below, and none left.
 UIColor* HealthColor(float health) {
@@ -26,49 +75,85 @@ UIColor* HealthColor(float health) {
   return [UIColor colorWithRed:0.95 green:0.16 blue:0.14 alpha:1];
 }
 
-// A limb from `from` to `to`, as wide at each end as told, with a mirrored one on the other side.
-void FillLimbs(CGPoint from, CGFloat fromWidth, CGPoint to, CGFloat toWidth) {
-  for (const CGFloat side : {-1.0, 1.0}) {
-    const auto x = [side](CGFloat offset) { return kFigureWidth / 2 + side * offset; };
-    UIBezierPath* limb = [UIBezierPath bezierPath];
-    [limb moveToPoint:CGPointMake(x(from.x - fromWidth / 2), from.y)];
-    [limb addLineToPoint:CGPointMake(x(from.x + fromWidth / 2), from.y)];
-    [limb addLineToPoint:CGPointMake(x(to.x + toWidth / 2), to.y)];
-    [limb addLineToPoint:CGPointMake(x(to.x - toWidth / 2), to.y)];
-    [limb closePath];
-    limb.lineWidth = 1.5;
-    limb.lineJoinStyle = kCGLineJoinRound;
-    [limb fill];
-    [limb stroke];
+using Points = std::vector<CGPoint>;
+
+Points Mirrored(std::span<const CGPoint> points) {
+  Points mirrored;
+  for (const CGPoint& point : points) {
+    mirrored.push_back({-point.x, point.y});
   }
+  return mirrored;
+}
+
+// The whole outline of which `right` is the half.
+Points BothSides(std::span<const CGPoint> right) {
+  Points outline(right.begin(), right.end());
+  for (const CGPoint& point : right | std::views::reverse) {
+    if (point.x != 0) {
+      outline.push_back({-point.x, point.y});
+    }
+  }
+  return outline;
+}
+
+// A smooth curve through the points.
+UIBezierPath* Curve(std::span<const CGPoint> points, bool closed) {
+  const auto count = static_cast<ptrdiff_t>(points.size());
+  const auto at = [&](ptrdiff_t i) {
+    return points[closed ? (i + count) % count : std::clamp<ptrdiff_t>(i, 0, count - 1)];
+  };
+  UIBezierPath* path = [UIBezierPath bezierPath];
+  [path moveToPoint:points[0]];
+  for (ptrdiff_t i = 0; i < (closed ? count : count - 1); ++i) {
+    const CGPoint before = at(i - 1), from = at(i), to = at(i + 1), after = at(i + 2);
+    [path addCurveToPoint:to
+            controlPoint1:CGPointMake(from.x + (to.x - before.x) / 6, from.y + (to.y - before.y) / 6)
+            controlPoint2:CGPointMake(to.x - (after.x - from.x) / 6, to.y - (after.y - from.y) / 6)];
+  }
+  if (closed) {
+    [path closePath];
+  }
+  return path;
+}
+
+void Stroke(UIBezierPath* path, CGFloat width, CGFloat darkness) {
+  path.lineWidth = width;
+  path.lineCapStyle = kCGLineCapRound;
+  path.lineJoinStyle = kCGLineJoinRound;
+  [[UIColor colorWithWhite:0 alpha:darkness] setStroke];
+  [path stroke];
+}
+
+// `covered` is what hair or clothes cover, drawn darker. The edges are shaded, so the part looks round.
+void DrawPart(const Points& outline, float health, const Points& covered) {
+  CGContextRef context = UIGraphicsGetCurrentContext();
+  UIBezierPath* path = Curve(outline, true);
+  CGContextSaveGState(context);
+  [path addClip];
+  [HealthColor(health) setFill];
+  [path fill];
+  if (!covered.empty()) {
+    [[UIColor colorWithWhite:0 alpha:0.36] setFill];
+    [Curve(covered, true) fill];
+  }
+  Stroke(path, 11, 0.13);
+  Stroke(path, 6, 0.17);
+  CGContextRestoreGState(context);
+  Stroke(path, 1.2, 0.9);
 }
 
 void DrawFigure(const WrestlerStatus& status) {
-  // The arms and legs first, so the body covers where they join.
-  [HealthColor(status.health[2]) set];
-  FillLimbs({8.5, 15.5}, 4.5, {11.5, 24}, 4);
-  FillLimbs({11.5, 24}, 4, {12, 33}, 3);
-  [HealthColor(status.health[3]) set];
-  FillLimbs({3.8, 32}, 5, {5, 42}, 4.5);
-  FillLimbs({5, 42}, 4.5, {5.5, 52}, 3);
-
-  [HealthColor(status.health[1]) set];
-  UIBezierPath* body = [UIBezierPath bezierPath];
-  const CGFloat middle = kFigureWidth / 2;
-  [body moveToPoint:CGPointMake(middle - 7, 14)];
-  [body addLineToPoint:CGPointMake(middle + 7, 14)];
-  [body addLineToPoint:CGPointMake(middle + 4.6, 24)];
-  [body addLineToPoint:CGPointMake(middle + 5.4, 31)];
-  [body addLineToPoint:CGPointMake(middle - 5.4, 31)];
-  [body addLineToPoint:CGPointMake(middle - 4.6, 24)];
-  [body closePath];
-  body.lineWidth = 1.5;
-  body.lineJoinStyle = kCGLineJoinRound;
-  [body fill];
-  [body stroke];
-
-  [HealthColor(status.health[0]) set];
-  [[UIBezierPath bezierPathWithOvalInRect:CGRectMake(middle - 4, 2.5, 8, 10)] fill];
+  DrawPart(Points(std::begin(kArm), std::end(kArm)), status.health[2], {});
+  DrawPart(Mirrored(kArm), status.health[2], {});
+  DrawPart(Points(std::begin(kLeg), std::end(kLeg)), status.health[3],
+           Points(std::begin(kBoot), std::end(kBoot)));
+  DrawPart(Mirrored(kLeg), status.health[3], Mirrored(kBoot));
+  DrawPart(BothSides(kBody), status.health[1], BothSides(kTrunks));
+  DrawPart(BothSides(kHead), status.health[0], BothSides(kHair));
+  for (const Points& line : kLines) {
+    Stroke(Curve(line, false), 1.2, 0.38);
+    Stroke(Curve(Mirrored(line), false), 1.2, 0.38);
+  }
 }
 }  // namespace
 
@@ -120,7 +205,8 @@ void DrawFigure(const WrestlerStatus& status) {
   CGContextRef context = UIGraphicsGetCurrentContext();
   for (size_t i = 0; i < _shown.size(); ++i) {
     CGContextSaveGState(context);
-    CGContextTranslateCTM(context, step * (i + 0.5) - kFigureWidth / 2, 4);
+    CGContextTranslateCTM(context, step * (i + 0.5), 3);
+    CGContextScaleCTM(context, kFigureHeight / kUnits, kFigureHeight / kUnits);
     DrawFigure(_shown[i]);
     CGContextRestoreGState(context);
     NSString* name = [NSString stringWithUTF8String:_shown[i].name.c_str()] ?: @"";
