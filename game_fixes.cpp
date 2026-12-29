@@ -59,7 +59,7 @@ std::atomic<float> g_crowd_share{1.0f};
 std::atomic<bool> g_body_status{true};
 
 // How often a hit draws blood, against the game's own chance.
-std::atomic<float> g_blood_rate{1.0f};
+std::atomic<float> g_blood_rate{4.0f};
 
 // Prepares a frame for the scene mode at +16 of the object in 83764A78. The mode sets the
 // multisampling and the steps that go with it: 0 is none and no steps; 1 and 2 are 2x and 4x in a
@@ -246,21 +246,89 @@ REX_HOOK_RAW(sub_824AA938) {
   RaiseBloodChance(ctx);
 }
 
-// Runs when a move that can draw blood hits the wrestler in r4. The match settings at 8356ECF8 hold
-// the game's blood option at +15229, and at +434 a byte for each wrestler that must not bleed. In a
-// First Blood match (+40) there is no chance: the wrestler bleeds once the head has no health left.
-// The log line shows which of these kept the blood away.
+// Runs when a move that can draw blood hits the wrestler in r4; only a few hits of a match do. The
+// match settings at 8356ECF8 hold the game's blood option at +15229, and at +434 a byte for each
+// wrestler that must not bleed. In a First Blood match (+40) there is no chance: the wrestler bleeds
+// once the head has no health left. Some game modes, with a number at +4 of their state, allow blood
+// in First Blood matches alone.
+//
+// Unless the player left the chance to the game, a head that is hurt enough bleeds for certain: from
+// 30% of its health down, or from 64% with the highest rate. That also covers those modes. The
+// steps are the game's own, from 82642064 on.
 REX_EXTERN(__imp__sub_82641ED8);
+REX_EXTERN(sub_822878F0);
+REX_EXTERN(sub_825660D0);
+REX_EXTERN(sub_824D5A08);
+REX_EXTERN(sub_824E8EF0);
 REX_HOOK_RAW(sub_82641ED8) {
   constexpr uint32_t kMatch = 0x8356ECF8;
+  // Points at the game's state, 4 bytes before the settings.
+  constexpr uint32_t kGame = 0x8356ECF4;
   constexpr uint32_t kBloodLevel = 1444;
+  constexpr uint32_t kBleeding = 1450;
+  const uint32_t event = ctx.r3.u32;
   const uint32_t wrestler = ctx.r4.u32;
-  __imp__sub_82641ED8(ctx, base);
+  const int level = base[wrestler + kBloodLevel];
+  const bool option = base[kMatch + 15229] != 0;
+  const bool kept = base[kMatch + 434 + LoadWord(base, wrestler + 140)] != 0;
+  const bool first_blood = base[kMatch + 40] != 0;
+  const uint32_t game = LoadWord(base, kGame);
+  const uint32_t mode = game ? LoadWord(base, game + 0x10000 + 23232 + 4) : 0;
+  const uint32_t state = LoadWord(base, wrestler + 4016);
+  const bool referee = (LoadWord(base, wrestler + 792) & 0xFFFF) / 100 == 255;
   const uint32_t health = LoadWord(base, wrestler + 3364);
-  REXLOG_INFO("Blood: option {}, kept from bleeding {}, First Blood {}, head {}/{}, level {}",
-              base[kMatch + 15229], base[kMatch + 434 + LoadWord(base, wrestler + 140)],
-              base[kMatch + 40], health ? LoadHalf(base, health + 52) : -1,
-              health ? LoadHalf(base, health + 60) : -1, base[wrestler + kBloodLevel]);
+  const uint32_t data = LoadWord(base, wrestler + 3380);
+  const int left = health ? LoadHalf(base, health + 52) : -1;
+  const int most = health ? LoadHalf(base, health + 60) : -1;
+  // 0 is a man. The game lets no woman bleed.
+  const int sex = data ? base[data + 283] : -1;
+  const float rate = g_blood_rate.load(std::memory_order_relaxed);
+
+  __imp__sub_82641ED8(ctx, base);
+
+  const bool can_bleed = option && !kept && !first_blood && !(state >= 10 && state <= 13) &&
+                         !referee && sex == 0 && most > 0;
+  const int hurt_percent = rate >= 10.0f ? 64 : 30;
+  bool forced = false;
+  if (rate > 1.0f && can_bleed && left * 100 <= most * hurt_percent && level < 3 &&
+      base[wrestler + kBloodLevel] == level) {
+    forced = true;
+    const uint64_t result = ctx.r3.u64;
+    const bool bleeding = base[wrestler + kBleeding] != 0;
+    const int next = bleeding ? level + 1 : 1;
+    if (!bleeding) {
+      base[wrestler + kBleeding] = 1;
+      base[wrestler + kBloodLevel] = 1;
+      ctx.r3.u64 = wrestler;
+      sub_825660D0(ctx, base);
+      base[event + 48] = 56;
+    }
+    ctx.r3.u64 = wrestler;
+    ctx.r4.u64 = 0;
+    ctx.r5.u64 = static_cast<uint64_t>(next - 1);
+    sub_824D5A08(ctx, base);
+    // Whoever dealt the hit can get stained by it.
+    uint32_t attacker = LoadWord(base, wrestler + 852);
+    if (attacker == 0) {
+      attacker = LoadWord(base, wrestler + 2868);
+    }
+    ctx.r3.u64 = attacker ? attacker : wrestler;
+    ctx.r4.u64 = wrestler;
+    sub_824E8EF0(ctx, base);
+    ctx.r3.u64 = result;
+  }
+  // What draws the blood on the face, and the wrestler's model it draws on.
+  const uint64_t result = ctx.r3.u64;
+  ctx.r3.u64 = LoadWord(base, wrestler + 4032);
+  sub_822878F0(ctx, base);
+  const uint32_t face = ctx.r3.u32;
+  ctx.r3.u64 = result;
+  REXLOG_INFO(
+      "Blood: rate {}, option {}, kept from bleeding {}, First Blood {}, mode {}, state {}, sex {}, "
+      "head {}/{}, level {} to {}{}, face {:08X} on {:08X}",
+      rate, option, kept, first_blood, mode, state, sex, left, most, level,
+      base[wrestler + kBloodLevel], forced ? " (made certain)" : "", face,
+      face ? LoadWord(base, face + 36) : 0);
 }
 
 namespace {

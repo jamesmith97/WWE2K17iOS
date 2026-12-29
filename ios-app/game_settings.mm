@@ -165,6 +165,8 @@ struct LevelOption {
   NSString* preference;
   std::atomic<float>& value;
   std::span<const LevelChoice> choices;
+  // The choice before the player makes one.
+  float initial = 1.0f;
 };
 
 const LevelChoice kShadowStrengths[] = {
@@ -182,11 +184,11 @@ std::atomic<float> g_sharpness{1.0f};
 const LevelOption kShadowEdge = {@"ShadowEdge", g_shadow_softness, kShadowEdges};
 const LevelOption kCrowd = {@"CrowdShare", g_crowd_share, kCrowdShares};
 const LevelOption kSharpness = {@"Sharpness", g_sharpness, kSharpnesses};
-const LevelOption kBlood = {@"BloodRate", g_blood_rate, kBloodRates};
+const LevelOption kBlood = {@"BloodRate", g_blood_rate, kBloodRates, 4.0f};
 const LevelOption* const kLevelOptions[] = {&kShadowStrength, &kShadowEdge, &kCrowd, &kSharpness,
                                             &kBlood};
 
-// The saved choice, or else the one that stands for 1.
+// The saved choice, or else the option's initial one.
 NSUInteger LevelIndex(const LevelOption& option) {
   NSString* saved = [NSUserDefaults.standardUserDefaults stringForKey:option.preference];
   NSUInteger own = 0;
@@ -194,7 +196,7 @@ NSUInteger LevelIndex(const LevelOption& option) {
     if ([option.choices[i].title isEqualToString:saved]) {
       return i;
     }
-    if (option.choices[i].value == 1.0f) {
+    if (option.choices[i].value == option.initial) {
       own = i;
     }
   }
