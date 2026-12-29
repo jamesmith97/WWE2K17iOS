@@ -278,5 +278,16 @@ jobs:
           codesign --force --sign - "$app"/Frameworks/*.dylib
           codesign --force --sign - --entitlements ios-app/App.entitlements "$app"
           (cd local/ipa && zip -qry "../WWE2K17-$GITHUB_RUN_NUMBER.ipa" Payload)
-          gh release create "build-$GITHUB_RUN_NUMBER" "local/WWE2K17-$GITHUB_RUN_NUMBER.ipa" \
-            -R "$RELEASE_REPO" --title "Build $GITHUB_RUN_NUMBER" --notes "From commit $GITHUB_SHA."
+          # A runner can lose the network for a while; that must not throw away the build.
+          send() {
+            gh release view "build-$GITHUB_RUN_NUMBER" -R "$RELEASE_REPO" > /dev/null 2>&1 ||
+              gh release create "build-$GITHUB_RUN_NUMBER" -R "$RELEASE_REPO" \
+                --title "Build $GITHUB_RUN_NUMBER" --notes "From commit $GITHUB_SHA." || return 1
+            gh release upload "build-$GITHUB_RUN_NUMBER" "local/WWE2K17-$GITHUB_RUN_NUMBER.ipa" \
+              -R "$RELEASE_REPO" --clobber
+          }
+          for wait in 15 30 60 120 240 0; do
+            if send; then exit 0; fi
+            sleep "$wait"
+          done
+          exit 1
