@@ -2,6 +2,8 @@
 
 #include "../body_status.h"
 
+#import <QuartzCore/QuartzCore.h>
+
 #include <algorithm>
 #include <cstddef>
 #include <iterator>
@@ -14,6 +16,7 @@ namespace {
 constexpr CGFloat kPersonWidth = 46;
 constexpr CGFloat kHeight = 57;
 constexpr CGFloat kFigureHeight = 43;
+constexpr CGFloat kTop = 3;  // Above the figure.
 
 // A wrestler from the front, 180 units tall. x counts from the middle of the body. The head, the body,
 // the hair and the trunks are the right halves of their outlines; the arm and the leg are the right.
@@ -155,11 +158,27 @@ void DrawFigure(const WrestlerStatus& status) {
     Stroke(Curve(Mirrored(line), false), 1.2, 0.38);
   }
 }
+
+// The outlines of a part, by its place in WrestlerStatus::health.
+std::vector<Points> Outlines(size_t part) {
+  switch (part) {
+    case 0:
+      return {BothSides(kHead)};
+    case 1:
+      return {BothSides(kBody)};
+    case 2:
+      return {Points(std::begin(kArm), std::end(kArm)), Mirrored(kArm)};
+    default:
+      return {Points(std::begin(kLeg), std::end(kLeg)), Mirrored(kLeg)};
+  }
+}
 }  // namespace
 
 @implementation BodyStatusView {
   BOOL _right;
   std::vector<WrestlerStatus> _shown;
+  // The blinks of the parts hit last, named after the wrestler and the part.
+  NSMutableDictionary<NSString*, CALayer*>* _blinks;
 }
 
 - (instancetype)initOnRight:(BOOL)right {
@@ -171,6 +190,7 @@ void DrawFigure(const WrestlerStatus& status) {
     self.userInteractionEnabled = NO;
     self.contentMode = UIViewContentModeRedraw;
     self.hidden = YES;
+    _blinks = [NSMutableDictionary dictionary];
   }
   return self;
 }
@@ -185,10 +205,58 @@ void DrawFigure(const WrestlerStatus& status) {
     return NO;
   }
   const BOOL resized = now.size() != _shown.size();
-  _shown = std::move(now);
+  const std::vector<WrestlerStatus> before = std::exchange(_shown, std::move(now));
   self.hidden = _shown.empty();
   [self setNeedsDisplay];
-  return resized;
+  if (resized) {
+    // The figures move.
+    for (CALayer* blink in _blinks.allValues) {
+      [blink removeFromSuperlayer];
+    }
+    [_blinks removeAllObjects];
+    return YES;
+  }
+  for (size_t i = 0; i < _shown.size(); ++i) {
+    for (size_t part = 0; part < _shown[i].health.size(); ++part) {
+      if (_shown[i].name == before[i].name && _shown[i].health[part] < before[i].health[part]) {
+        [self blinkPart:part ofPerson:i];
+      }
+    }
+  }
+  return NO;
+}
+
+// The middle of the wrestler's figure.
+- (CGFloat)middleOfPerson:(size_t)person {
+  const CGFloat step = CGRectGetWidth(self.bounds) / _shown.size();
+  // From the edge of the screen inwards.
+  return step * ((_right ? _shown.size() - 1 - person : person) + 0.5);
+}
+
+// Blinks a part that was hit three times in white. Another hit starts it again.
+- (void)blinkPart:(size_t)part ofPerson:(size_t)person {
+  NSString* key = [NSString stringWithFormat:@"%zu.%zu", person, part];
+  CAShapeLayer* blink = static_cast<CAShapeLayer*>(_blinks[key]);
+  if (!blink) {
+    UIBezierPath* path = [UIBezierPath bezierPath];
+    for (const Points& outline : Outlines(part)) {
+      [path appendPath:Curve(outline, true)];
+    }
+    const CGFloat scale = kFigureHeight / kUnits;
+    CGAffineTransform place = CGAffineTransformMakeTranslation([self middleOfPerson:person], kTop);
+    [path applyTransform:CGAffineTransformScale(place, scale, scale)];
+    blink = [CAShapeLayer layer];
+    blink.path = path.CGPath;
+    blink.fillColor = UIColor.whiteColor.CGColor;
+    blink.opacity = 0;
+    [self.layer addSublayer:blink];
+    _blinks[key] = blink;
+  }
+  CAKeyframeAnimation* animation = [CAKeyframeAnimation animationWithKeyPath:@"opacity"];
+  animation.calculationMode = kCAAnimationDiscrete;
+  animation.values = @[ @0.95, @0, @0.95, @0, @0.95, @0 ];
+  animation.duration = 0.75;
+  [blink addAnimation:animation forKey:@"blink"];
 }
 
 - (CGSize)fullSize {
@@ -209,10 +277,9 @@ void DrawFigure(const WrestlerStatus& status) {
   } mutableCopy];
   CGContextRef context = UIGraphicsGetCurrentContext();
   for (size_t i = 0; i < _shown.size(); ++i) {
-    // From the edge of the screen inwards.
-    const CGFloat left = step * (_right ? _shown.size() - 1 - i : i);
+    const CGFloat middle = [self middleOfPerson:i];
     CGContextSaveGState(context);
-    CGContextTranslateCTM(context, left + step / 2, 3);
+    CGContextTranslateCTM(context, middle, kTop);
     CGContextScaleCTM(context, kFigureHeight / kUnits, kFigureHeight / kUnits);
     DrawFigure(_shown[i]);
     CGContextRestoreGState(context);
@@ -223,7 +290,8 @@ void DrawFigure(const WrestlerStatus& status) {
       size -= 0.5;
       style[NSFontAttributeName] = [UIFont systemFontOfSize:size weight:UIFontWeightSemibold];
     } while (size > 4.5 && [name sizeWithAttributes:style].width > step - 2);
-    [name drawInRect:CGRectMake(left + 1, kFigureHeight + 4, step - 2, 10) withAttributes:style];
+    [name drawInRect:CGRectMake(middle - step / 2 + 1, kFigureHeight + 4, step - 2, 10)
+       withAttributes:style];
   }
 }
 @end
