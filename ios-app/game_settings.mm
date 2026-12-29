@@ -554,6 +554,13 @@ UIView* CreateGameSettingsPanel(BOOL beforeLaunch, BOOL showHUD,
   [rows addArrangedSubview:RestartTag(
       beforeLaunch ? @"ตั้งก่อนกดเล่น มีผลทุกข้อ ข้อที่มีป้าย ↻ ถ้าเปลี่ยนระหว่างเล่นต้องเปิดเกมใหม่"
                    : @"ทุกข้อมีผลทันที ยกเว้นข้อที่มีป้าย ↻ ต้องปิดเกมแล้วเปิดใหม่")];
+  UISwitch* hud = [UISwitch new];
+  hud.on = showHUD;
+  [hud addAction:[UIAction actionWithHandler:^(UIAction* action) {
+    setHUDVisible(((UISwitch*)action.sender).isOn);
+  }] forControlEvents:UIControlEventValueChanged];
+  AddSettingRow(rows, @"แสดง HUD (FPS แรม แบต อุณหภูมิ)", hud);
+  AddSettingRow(rows, @"แสดงรูปความเจ็บของนักมวยปล้ำ", BodyStatusControl());
   const bool metal = UsesMetalDriver();
   if (metal) {
     // While playing, what has to be reached quickly comes first.
@@ -606,14 +613,6 @@ UIView* CreateGameSettingsPanel(BOOL beforeLaunch, BOOL showHUD,
   if (!beforeLaunch) {
     [rows addArrangedSubview:background_shaders::Help()];
   }
-
-  UISwitch* hud = [UISwitch new];
-  hud.on = showHUD;
-  [hud addAction:[UIAction actionWithHandler:^(UIAction* action) {
-    setHUDVisible(((UISwitch*)action.sender).isOn);
-  }] forControlEvents:UIControlEventValueChanged];
-  AddSettingRow(rows, @"แสดงแถบประสิทธิภาพ", hud);
-  AddSettingRow(rows, @"แสดงรูปความเจ็บของนักมวยปล้ำ", BodyStatusControl());
 
   [rows addArrangedSubview:CreateShaderStoreRow()];
   return backdrop;

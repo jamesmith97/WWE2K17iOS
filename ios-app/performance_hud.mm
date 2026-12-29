@@ -56,6 +56,7 @@ UIColor* ThermalColor(NSProcessInfoThermalState state) {
   UIView* _batteryCase;
   UIView* _batteryTip;
   UIView* _batteryFill;
+  UIImageView* _batteryBolt;  // While the phone charges.
   UILabel* _battery;
   UILabel* _clock;
   UIView* _thermalDot;
@@ -93,6 +94,17 @@ UIColor* ThermalColor(NSProcessInfoThermalState state) {
     _batteryTip.layer.cornerRadius = 0.75;
     _batteryFill = [self addShape];
     _batteryFill.layer.cornerRadius = 1;
+    _batteryBolt =
+        [[UIImageView alloc] initWithImage:[UIImage systemImageNamed:@"bolt.fill"]];
+    _batteryBolt.tintColor = UIColor.whiteColor;
+    _batteryBolt.contentMode = UIViewContentModeScaleAspectFit;
+    // A dark edge, so it shows on the green.
+    _batteryBolt.layer.shadowColor = UIColor.blackColor.CGColor;
+    _batteryBolt.layer.shadowOpacity = 1;
+    _batteryBolt.layer.shadowRadius = 0.8;
+    _batteryBolt.layer.shadowOffset = CGSizeZero;
+    _batteryBolt.hidden = YES;
+    [self addSubview:_batteryBolt];
     _thermalDot = [self addShape];
     _thermalDot.layer.cornerRadius = 4;
 
@@ -126,10 +138,11 @@ UIColor* ThermalColor(NSProcessInfoThermalState state) {
   const CGFloat width = CGRectGetWidth(self.bounds);
   _frames.frame = CGRectMake(8, 3, width - 16, 21);
   _memory.frame = CGRectMake(9, 24, width - 18, 15);
-  _batteryCase.frame = CGRectMake(9, 42.5, 16, 8);
-  _batteryTip.frame = CGRectMake(25.5, 45, 1.5, 3);
-  _batteryFill.frame = CGRectMake(10.5, 44, 13 * std::clamp(_batteryLevel, 0.0, 1.0), 5);
-  _battery.frame = CGRectMake(32, 39, 54, 15);
+  _batteryCase.frame = CGRectMake(9, 41.5, 19, 10);
+  _batteryTip.frame = CGRectMake(28.5, 45, 1.5, 3);
+  _batteryFill.frame = CGRectMake(10.5, 43, 16 * std::clamp(_batteryLevel, 0.0, 1.0), 7);
+  _batteryBolt.frame = CGRectMake(12.5, 40, 12, 13);
+  _battery.frame = CGRectMake(34, 39, 52, 15);
   _clock.frame = CGRectMake(88, 39, width - 96, 15);
   _thermalDot.frame = CGRectMake(9, 58, 8, 8);
   _thermal.frame = CGRectMake(24, 54, width - 32, 16);
@@ -159,6 +172,9 @@ UIColor* ThermalColor(NSProcessInfoThermalState state) {
   const float level = UIDevice.currentDevice.batteryLevel;  // Negative when unknown.
   _batteryLevel = level;
   _batteryFill.backgroundColor = level <= 0.2f ? UIColor.systemRedColor : UIColor.systemGreenColor;
+  const UIDeviceBatteryState power = UIDevice.currentDevice.batteryState;
+  _batteryBolt.hidden =
+      power != UIDeviceBatteryStateCharging && power != UIDeviceBatteryStateFull;
   _battery.text = level < 0 ? @"แบต —" : [NSString stringWithFormat:@"แบต %.0f%%", level * 100];
   _clock.text = [@"เวลา " stringByAppendingString:[_clockFormat stringFromDate:[NSDate date]]];
 
