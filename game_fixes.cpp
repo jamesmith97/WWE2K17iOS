@@ -257,6 +257,31 @@ REX_HOOK_RAW(sub_824AA938) {
   RaiseBloodChance(ctx);
 }
 
+// Shows the cuts of blood level r4 on a wrestler's face, or the stains of that level on the body part
+// in r5. 0 takes them all away. A level adds to those before it, and in a match they come one by one.
+// But the scene after a match takes all away and then asks for the last level alone (82287E08 and
+// 82288830), which left a badly cut face nearly clean. So this always shows the levels below as well.
+template <typename Show>
+static void ShowLevelsUpTo(PPCContext& ctx, uint8_t* base, Show show) {
+  const auto face = ctx.r3, level = ctx.r4, part = ctx.r5;
+  if (level.u32 <= 3) {
+    for (uint32_t below = 1; below < level.u32; ++below) {
+      ctx.r4.u64 = below;
+      show(ctx, base);
+      ctx.r3 = face;
+      ctx.r5 = part;
+    }
+    ctx.r4 = level;
+  }
+  show(ctx, base);
+}
+
+REX_EXTERN(__imp__sub_824D9350);
+REX_HOOK_RAW(sub_824D9350) { ShowLevelsUpTo(ctx, base, __imp__sub_824D9350); }
+
+REX_EXTERN(__imp__sub_824D9400);
+REX_HOOK_RAW(sub_824D9400) { ShowLevelsUpTo(ctx, base, __imp__sub_824D9400); }
+
 REX_EXTERN(sub_822878F0);
 REX_EXTERN(sub_825660D0);
 REX_EXTERN(sub_824D5A08);
@@ -557,7 +582,8 @@ namespace {
 constexpr uint32_t kSceneKind = 0x834F5DF0;
 constexpr uint32_t kPlaysItself = 5;
 
-// The blood of the last match. The game makes the wrestlers anew for the scene after it, clean.
+// The blood of the last match, for when the game makes the wrestlers anew, clean, for the scene after
+// it.
 struct LastBlood {
   std::mutex mutex;  // The game may make wrestlers on a thread that loads.
   // The wrestler's number (+112) and the most blood shown.
