@@ -1,4 +1,5 @@
-// Pictures of the player's own in place of the game's textures, and the game's textures as pictures.
+// Pictures of the player's own in place of the game's textures, the game's textures as pictures, and
+// blood on the ring's mat (mat_blood.h).
 //
 // The environment, read once:
 //   REX_METAL_MODS  a folder whose pictures (PNG, JPG, TGA or DDS, in any subfolder) replace the
@@ -20,7 +21,7 @@
 
 namespace texture_mods {
 
-// False when neither folder is given: then nothing else needs a call.
+// Whether the rest needs calls. Always, for the mat.
 bool Active();
 
 // After a texture's largest level was loaded from the console's memory. True if the texture's views

@@ -61,6 +61,12 @@ std::atomic<bool> g_body_status{true};
 // How often a hit draws blood, against the game's own chance.
 std::atomic<float> g_blood_rate{4.0f};
 
+// The Metal driver's functions for blood on the ring's mat (metal-driver/texture_mods.mm): the place
+// in the ring, the kind (0 a drip, 1 a hit, 2 a burst) and a seed. The app sets them once the driver
+// is loaded. Null when not wanted.
+std::atomic<void (*)(float, float, uint32_t, uint32_t)> g_spill_blood{nullptr};
+std::atomic<void (*)()> g_clean_mat{nullptr};
+
 // Prepares a frame for the scene mode at +16 of the object in 83764A78. The mode sets the
 // multisampling and the steps that go with it: 0 is none and no steps; 1 and 2 are 2x and 4x in a
 // plain scene; 3 and 4, 5 and 6, and 7 and 8 are 2x and 4x with other steps. The console's 10 MB of
@@ -405,11 +411,94 @@ static void ReadBodyStatus(const PPCContext& caller, uint8_t* base) {
   g_statuses = std::move(statuses);
 }
 
+namespace {
+struct Bleeder {
+  uint32_t wrestler = 0;
+  int level = 0;
+  int health = 0;
+  StatusClock::time_point next_hit;
+  StatusClock::time_point next_drip;
+};
+// The game's main thread only.
+Bleeder g_bleeders[6];
+uint32_t g_blood_seed = 1;
+std::atomic<bool> g_mat_bloody{false};
+}  // namespace
+
+// Has bleeding wrestlers leave blood on the ring's mat, which the game does not draw: when the
+// bleeding starts or gets worse, when they get hurt, and now and then as they go. A wrestler stands
+// at +176 and +184, in centimeters from the ring's middle.
+static void SpillBlood(const uint8_t* base) {
+  constexpr uint32_t kPeople = 0x834F5D80;
+  constexpr float kRing = 310.0f;
+  const auto spill = g_spill_blood.load(std::memory_order_relaxed);
+  if (!spill) {
+    return;
+  }
+  const auto now = StatusClock::now();
+  for (uint32_t slot = 0; slot < 6; ++slot) {
+    Bleeder& bleeder = g_bleeders[slot];
+    const uint32_t wrestler = LoadWord(base, kPeople + slot * 4);
+    const uint32_t health = wrestler ? LoadWord(base, wrestler + 3364) : 0;
+    if (health == 0 || LoadWord(base, wrestler + 240) == 0) {
+      bleeder = {};
+      continue;
+    }
+    const int level = base[wrestler + 1444];
+    int left = 0, most = 0;
+    for (uint32_t part = 0; part < 4; ++part) {
+      left += LoadHalf(base, health + 52 + part * 2);
+      most += LoadHalf(base, health + 60 + part * 2);
+    }
+    const Bleeder before = std::exchange(
+        bleeder, {wrestler, level, left, bleeder.next_hit, bleeder.next_drip});
+    if (level == 0 || before.wrestler != wrestler) {
+      continue;
+    }
+    uint32_t kind;
+    if (level > before.level) {
+      kind = 2;
+    } else if (now >= before.next_hit && (before.health - left) * 100 > most) {
+      kind = 1;
+    } else if (now >= before.next_drip) {
+      kind = 0;
+    } else {
+      // Small losses add up to a hit.
+      bleeder.health = std::max(left, std::min(before.health, left + most / 50));
+      continue;
+    }
+    bleeder.next_hit = now + std::chrono::milliseconds(500);
+    bleeder.next_drip = now + std::chrono::milliseconds(2000 + g_blood_seed * 7919 % 3500);
+    const float x = std::bit_cast<float>(LoadWord(base, wrestler + 176));
+    const float z = std::bit_cast<float>(LoadWord(base, wrestler + 184));
+    if (kind != 0) {
+      REXLOG_INFO("Blood: {} by wrestler {} at {:.0f}, {:.0f}, {:.0f}, level {}",
+                  kind == 2 ? "a burst" : "a hit", slot, x,
+                  std::bit_cast<float>(LoadWord(base, wrestler + 180)), z, level);
+    }
+    if (std::abs(x) < kRing && std::abs(z) < kRing) {
+      spill(x, z, kind, ++g_blood_seed);
+      g_mat_bloody.store(true, std::memory_order_relaxed);
+    }
+  }
+}
+
+// Makes a wrestler for a match, without blood. So the mat is clean again too.
+REX_EXTERN(__imp__sub_824BC748);
+REX_HOOK_RAW(sub_824BC748) {
+  const auto clean = g_clean_mat.load(std::memory_order_relaxed);
+  if (clean && g_mat_bloody.exchange(false, std::memory_order_relaxed)) {
+    clean();
+  }
+  __imp__sub_824BC748(ctx, base);
+}
+
 // Runs with every step of a match.
 REX_EXTERN(__imp__sub_82456898);
 REX_HOOK_RAW(sub_82456898) {
   __imp__sub_82456898(ctx, base);
   ReadBodyStatus(ctx, base);
+  SpillBlood(base);
 }
 
 // Draws the name and the meters of one wrestler.

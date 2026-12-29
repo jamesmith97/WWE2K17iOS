@@ -11,9 +11,9 @@
 #include <vector>
 
 namespace {
-constexpr CGFloat kPersonWidth = 58;
-constexpr CGFloat kHeight = 82;
-constexpr CGFloat kFigureHeight = 64;
+constexpr CGFloat kPersonWidth = 40;
+constexpr CGFloat kHeight = 57;
+constexpr CGFloat kFigureHeight = 43;
 
 // A wrestler from the front, 180 units tall. x counts from the middle of the body. The head, the body,
 // the hair and the trunks are the right halves of their outlines; the arm and the leg are the right.
@@ -158,13 +158,15 @@ void DrawFigure(const WrestlerStatus& status) {
 }  // namespace
 
 @implementation BodyStatusView {
+  BOOL _right;
   std::vector<WrestlerStatus> _shown;
 }
 
-- (instancetype)initWithFrame:(CGRect)frame {
-  if ((self = [super initWithFrame:frame])) {
-    self.backgroundColor = [UIColor colorWithWhite:0.045 alpha:0.5];
-    self.layer.cornerRadius = 10;
+- (instancetype)initOnRight:(BOOL)right {
+  if ((self = [super initWithFrame:CGRectZero])) {
+    _right = right;
+    self.backgroundColor = [UIColor colorWithWhite:0.045 alpha:0.4];
+    self.layer.cornerRadius = 8;
     self.clipsToBounds = YES;
     self.userInteractionEnabled = NO;
     self.contentMode = UIViewContentModeRedraw;
@@ -174,7 +176,11 @@ void DrawFigure(const WrestlerStatus& status) {
 }
 
 - (BOOL)refresh {
-  std::vector<WrestlerStatus> now = BodyStatus();
+  std::vector<WrestlerStatus> now;
+  std::vector<WrestlerStatus> everyone = BodyStatus();
+  for (size_t i = _right ? 1 : 0; i < everyone.size(); i += 2) {
+    now.push_back(std::move(everyone[i]));
+  }
   if (now == _shown) {
     return NO;
   }
@@ -185,8 +191,8 @@ void DrawFigure(const WrestlerStatus& status) {
   return resized;
 }
 
-- (CGSize)sizeForWidth:(CGFloat)width {
-  return CGSizeMake(std::clamp<CGFloat>(width, 0, kPersonWidth * _shown.size()), kHeight);
+- (CGSize)fullSize {
+  return CGSizeMake(kPersonWidth * _shown.size(), kHeight);
 }
 
 - (void)drawRect:(CGRect)rect {
@@ -198,19 +204,21 @@ void DrawFigure(const WrestlerStatus& status) {
   centred.alignment = NSTextAlignmentCenter;
   centred.lineBreakMode = NSLineBreakByTruncatingTail;
   NSDictionary* style = @{
-    NSFontAttributeName : [UIFont systemFontOfSize:8 weight:UIFontWeightSemibold],
+    NSFontAttributeName : [UIFont systemFontOfSize:7 weight:UIFontWeightSemibold],
     NSForegroundColorAttributeName : [UIColor colorWithWhite:1 alpha:0.95],
     NSParagraphStyleAttributeName : centred,
   };
   CGContextRef context = UIGraphicsGetCurrentContext();
   for (size_t i = 0; i < _shown.size(); ++i) {
+    // From the edge of the screen inwards.
+    const CGFloat left = step * (_right ? _shown.size() - 1 - i : i);
     CGContextSaveGState(context);
-    CGContextTranslateCTM(context, step * (i + 0.5), 3);
+    CGContextTranslateCTM(context, left + step / 2, 3);
     CGContextScaleCTM(context, kFigureHeight / kUnits, kFigureHeight / kUnits);
     DrawFigure(_shown[i]);
     CGContextRestoreGState(context);
     NSString* name = [NSString stringWithUTF8String:_shown[i].name.c_str()] ?: @"";
-    [name drawInRect:CGRectMake(step * i + 2, kFigureHeight + 5, step - 4, 11) withAttributes:style];
+    [name drawInRect:CGRectMake(left + 1, kFigureHeight + 4, step - 2, 10) withAttributes:style];
   }
 }
 @end

@@ -25,6 +25,7 @@
 
 #include <rex/logging/log_category.h>
 
+#include "mat_blood.h"
 #include "packed_picture.h"
 
 #pragma clang diagnostic push
@@ -67,6 +68,10 @@ constexpr size_t kIdleFreeMemory = 1100 << 20;
 // What the compressed pictures may take in storage, and what must stay free there.
 constexpr uint64_t kStoredBytes = uint64_t(2) << 30;
 constexpr uint64_t kFreeStorage = uint64_t(3) << 29;
+// The bloody mat's width and height at least, for drops of a few millimeters, and what must be free
+// besides to make it.
+constexpr uint32_t kMatTexels = 2048;
+constexpr size_t kMatMemory = 80 << 20;
 
 struct Replacement {
   enum class State { kFile, kLoading, kReady, kFailed };
@@ -93,6 +98,12 @@ struct Finished {
   id<MTLTexture> texture;  // Owned. Nil if the picture could not be used.
 };
 
+// The mat with blood on it. The queue that paints it holds it, and so does the renderer that shows it.
+struct Canvas {
+  id<MTLTexture> texture = nil;
+  uint64_t hash = 0;  // Of the game's texture it stands for.
+};
+
 struct State {
   // Command thread only. Replacements stay where they are: the map's nodes do not move.
   std::unordered_map<uint64_t, Replacement> replacements;
@@ -113,6 +124,21 @@ struct State {
   std::atomic<bool> anyFinished{false};
   std::mutex mutex;
   std::vector<Finished> finished;  // Under the mutex.
+
+  // Blood on the mat. The mat the game loaded last, as it is in the console's memory.
+  GuestLevel mat;
+  std::vector<uint8_t> matData;
+  uint64_t matHash = 0;
+  Canvas shown;  // Command thread only.
+  std::map<uint32_t, id<MTLTexture>> shownViews;
+  unsigned match = 0;  // Counts the times the mat was cleaned.
+  dispatch_queue_t painting = nullptr;
+  Canvas canvas;  // That queue only.
+  std::atomic<bool> anyBlood{false};
+  std::vector<mat_blood::Spill> spills;  // This and the next three under the mutex.
+  bool clean = false;
+  std::optional<Canvas> painted;
+  unsigned paintedMatch = 0;
 
   std::atomic<unsigned> waiting{0};
   std::atomic<uint64_t> loaded{0};
@@ -171,9 +197,6 @@ void TrimPacked(NSString* folder) {
 State* Create() {
   const char* mods = std::getenv("REX_METAL_MODS");
   const char* dump = std::getenv("REX_METAL_DUMP");
-  if (!(mods && *mods) && !(dump && *dump)) {
-    return nullptr;
-  }
   @autoreleasepool {
     State* state = new State;
     NSFileManager* files = NSFileManager.defaultManager;
@@ -223,6 +246,9 @@ State* Create() {
         dispatch_queue_attr_make_with_qos_class(DISPATCH_QUEUE_SERIAL, QOS_CLASS_UTILITY, 0));
     state->packing = dispatch_queue_create(
         "texture packing",
+        dispatch_queue_attr_make_with_qos_class(DISPATCH_QUEUE_SERIAL, QOS_CLASS_UTILITY, 0));
+    state->painting = dispatch_queue_create(
+        "mat blood",
         dispatch_queue_attr_make_with_qos_class(DISPATCH_QUEUE_SERIAL, QOS_CLASS_UTILITY, 0));
     // iOS may empty this folder. The pictures in it are made again from the mods.
     state->packedFolder = [[NSSearchPathForDirectoriesInDomains(NSCachesDirectory, NSUserDomainMask,
@@ -515,6 +541,181 @@ void Dump(State* state, uint64_t hash, const GuestLevel& level) {
   });
 }
 
+// The mat without blood, or nil: the player's picture of it, or else the game's.
+id<MTLTexture> CleanMat(State* state, const std::string& path, const GuestLevel& level) {
+  if (!HasMemoryFor(kMatMemory)) {
+    REXLOG_WARN("Mat blood: no memory left for it");
+    return nil;
+  }
+  std::optional<Picture> picture;
+  if (!path.empty()) {
+    picture = ReadFile(path, false);
+  }
+  if (!picture) {
+    picture = texture_files::DecodeGuest(level);
+  }
+  if (!picture || !picture->width || !picture->height) {
+    REXLOG_WARN("Mat blood: cannot read the mat");
+    return nil;
+  }
+  while (std::max(picture->width, picture->height) > kMatTexels) {
+    picture = texture_files::Halve(*picture);
+  }
+  while (std::max(picture->width, picture->height) * 2 <= kMatTexels) {
+    picture = mat_blood::Double(*picture);
+  }
+  id<MTLTexture> texture =
+      NewTexture(state->device, MTLPixelFormatRGBA8Unorm, picture->width, picture->height,
+                 32 - __builtin_clz(std::max(picture->width, picture->height)));
+  for (NSUInteger i = 0; i < texture.mipmapLevelCount; ++i) {
+    if (i) {
+      picture = texture_files::Halve(*picture);
+    }
+    [texture replaceRegion:MTLRegionMake2D(0, 0, picture->width, picture->height)
+               mipmapLevel:i
+                     slice:0
+                 withBytes:picture->rgba.data()
+               bytesPerRow:picture->width * 4
+             bytesPerImage:0];
+  }
+  return texture;
+}
+
+// Paints on the texture in place, a small part of each level. The GPU may be reading it, and then
+// shows a drop a frame early or late.
+void PaintSpill(id<MTLTexture> texture, const mat_blood::Spill& spill) {
+  const auto drops = mat_blood::Drops(spill);
+  const uint32_t width = uint32_t(texture.width), height = uint32_t(texture.height);
+  mat_blood::Rect rect = mat_blood::Touched(drops, width, height);
+  if (!rect.width || !rect.height) {
+    return;
+  }
+  // Even edges, so that each smaller level's texels have all of theirs here.
+  const auto even = [](uint32_t& start, uint32_t& size, uint32_t most) {
+    const uint32_t end = std::min((start + size + 1) & ~1u, most);
+    start &= ~1u;
+    size = end - start;
+  };
+  const auto read = [texture](const mat_blood::Rect& part, NSUInteger level) {
+    Picture picture{part.width, part.height, {}};
+    picture.rgba.resize(size_t(part.width) * part.height * 4);
+    [texture getBytes:picture.rgba.data()
+          bytesPerRow:part.width * 4
+        bytesPerImage:0
+           fromRegion:MTLRegionMake2D(part.x, part.y, part.width, part.height)
+          mipmapLevel:level
+                slice:0];
+    return picture;
+  };
+  const auto write = [texture](const Picture& picture, const mat_blood::Rect& part,
+                               NSUInteger level) {
+    [texture replaceRegion:MTLRegionMake2D(part.x, part.y, part.width, part.height)
+               mipmapLevel:level
+                     slice:0
+                 withBytes:picture.rgba.data()
+               bytesPerRow:part.width * 4
+             bytesPerImage:0];
+  };
+  Picture whole = read(rect, 0);
+  mat_blood::Paint(drops, whole.rgba.data(), rect, width, height);
+  write(whole, rect, 0);
+  for (NSUInteger level = 1; level < texture.mipmapLevelCount; ++level) {
+    even(rect.x, rect.width, std::max(1u, width >> (level - 1)));
+    even(rect.y, rect.height, std::max(1u, height >> (level - 1)));
+    const Picture smaller = texture_files::Halve(read(rect, level - 1));
+    rect = {rect.x / 2, rect.y / 2, smaller.width, smaller.height};
+    write(smaller, rect, level);
+  }
+}
+
+// Command thread. Puts blood that was spilled on the mat, and shows what is painted. True if the
+// mat's views change.
+bool PollBlood(State* state) {
+  if (!state->anyBlood.exchange(false, std::memory_order_acquire)) {
+    return false;
+  }
+  bool clean = false;
+  std::vector<mat_blood::Spill> spills;
+  std::optional<Canvas> painted;
+  {
+    std::lock_guard lock(state->mutex);
+    clean = std::exchange(state->clean, false);
+    spills.swap(state->spills);
+    painted.swap(state->painted);
+    if (painted && (clean || state->paintedMatch != state->match)) {
+      [painted->texture release];
+      painted.reset();
+    }
+  }
+  bool changed = false;
+  const auto hide = [&] {
+    if (state->shown.texture) {
+      Retired retired{CACurrentMediaTime(), {state->shown.texture}};
+      for (const auto& [swizzle, view] : state->shownViews) {
+        retired.textures.push_back(view);
+      }
+      state->retired.push_back(std::move(retired));
+      state->shownViews.clear();
+      state->shown = {};
+      changed = true;
+    }
+  };
+  if (clean) {
+    ++state->match;
+    hide();
+    dispatch_async(state->painting, ^{
+      [state->canvas.texture release];
+      state->canvas = {};
+    });
+  }
+  if (painted) {
+    hide();
+    state->shown = *painted;
+    state->heldBytes += painted->texture.allocatedSize;
+    changed = true;
+  }
+  if (!spills.empty() && state->matHash) {
+    const uint64_t hash = state->matHash;
+    const unsigned match = state->match;
+    const auto mod = state->replacements.find(hash);
+    std::string path = mod != state->replacements.end() ? mod->second.path : std::string();
+    GuestLevel level = state->mat;
+    __block std::vector<uint8_t> data;
+    __block std::vector<mat_blood::Spill> todo = std::move(spills);
+    data = state->matData;
+    dispatch_async(state->painting, ^{
+      @autoreleasepool {
+        Canvas& canvas = state->canvas;
+        const bool fresh = !canvas.texture || canvas.hash != hash;
+        if (fresh) {
+          GuestLevel owned = level;
+          owned.data = data.data();
+          [canvas.texture release];
+          canvas = {CleanMat(state, path, owned), hash};
+          if (!canvas.texture) {
+            return;
+          }
+          REXLOG_INFO("Mat blood: painting on {:016X}, {}x{}{}", hash, canvas.texture.width,
+                      canvas.texture.height, path.empty() ? "" : ", the player's picture");
+        }
+        for (const mat_blood::Spill& spill : todo) {
+          PaintSpill(canvas.texture, spill);
+        }
+        if (fresh) {
+          std::lock_guard lock(state->mutex);
+          if (state->painted) {
+            [state->painted->texture release];
+          }
+          state->painted = Canvas{[canvas.texture retain], hash};
+          state->paintedMatch = match;
+          state->anyBlood.store(true, std::memory_order_release);
+        }
+      }
+    });
+  }
+  return changed;
+}
+
 }  // namespace
 
 bool Active() { return Current() != nullptr; }
@@ -523,11 +724,20 @@ bool Loaded(const void* texture, uint64_t hash, const GuestLevel& level) {
   State* state = Current();
   const auto found = state->replacements.find(hash);
   const bool replaced = found != state->replacements.end();
+  const bool mat = mat_blood::IsMat(hash);
+  if (mat && state->matHash != hash) {
+    state->matData.assign(level.data, level.data + level.size);
+    state->mat = level;
+    state->matHash = hash;
+  }
   const bool dump = !state->dumpFolder.empty() && std::min(level.width, level.height) >= kSmallestDump;
-  if (!replaced && !dump) {
+  if (!replaced && !dump && !mat) {
     return LoadedOther(texture);
   }
   Used& used = state->used[texture];
+  // The bloody mat shows in place of the clean one, whichever texture holds it.
+  const bool bloody = state->shown.texture && used.hash != hash &&
+                      (used.hash == state->shown.hash || hash == state->shown.hash);
   if (used.hash != hash) {
     used.hash = hash;
     ++used.contents;
@@ -537,9 +747,9 @@ bool Loaded(const void* texture, uint64_t hash, const GuestLevel& level) {
   }
   Replacement* replacement = replaced ? &found->second : nullptr;
   if (used.replacement == replacement) {
-    return false;
+    return bloody;
   }
-  bool changed = Drop(state, used);
+  bool changed = Drop(state, used) || bloody;
   if (replacement) {
     used.replacement = replacement;
     if (replacement->users++ == 0 && replacement->texture) {
@@ -557,7 +767,12 @@ bool Loaded(const void* texture, uint64_t hash, const GuestLevel& level) {
 bool LoadedOther(const void* texture) {
   State* state = Current();
   const auto used = state->used.find(texture);
-  return used != state->used.end() && Drop(state, used->second);
+  if (used == state->used.end()) {
+    return false;
+  }
+  const bool bloody = state->shown.texture && used->second.hash == state->shown.hash;
+  used->second.hash = 0;
+  return Drop(state, used->second) || bloody;
 }
 
 void Destroyed(const void* texture) {
@@ -571,6 +786,7 @@ void Destroyed(const void* texture) {
 
 bool Poll() {
   State* state = Current();
+  bool changed = PollBlood(state);
   if (!state->retired.empty() &&
       CACurrentMediaTime() - state->retired.front().at > kKeepSeconds) {
     // The first is the picture itself, the others are views of it.
@@ -581,7 +797,7 @@ bool Poll() {
     state->retired.erase(state->retired.begin());
   }
   if (!state->anyFinished.load(std::memory_order_acquire)) {
-    return false;
+    return changed;
   }
   std::vector<Finished> finished;
   {
@@ -589,7 +805,6 @@ bool Poll() {
     finished.swap(state->finished);
     state->anyFinished.store(false, std::memory_order_relaxed);
   }
-  bool changed = false;
   for (const Finished& item : finished) {
     Replacement* replacement = item.replacement;
     if (!item.texture) {
@@ -634,16 +849,19 @@ Loads Counted() {
 void* View(const void* texture, const uint8_t* swizzle) {
   State* state = Current();
   const auto used = state->used.find(texture);
-  if (used == state->used.end() || !used->second.replacement ||
-      !used->second.replacement->texture) {
+  if (used == state->used.end()) {
     return nullptr;
   }
-  Replacement& replacement = *used->second.replacement;
+  const bool bloody = state->shown.texture && used->second.hash == state->shown.hash;
+  Replacement* replacement = used->second.replacement;
+  if (!bloody && !(replacement && replacement->texture)) {
+    return nullptr;
+  }
   uint32_t key;
   std::memcpy(&key, swizzle, 4);
-  id<MTLTexture>& view = replacement.views[key];
+  id<MTLTexture>& view = (bloody ? state->shownViews : replacement->views)[key];
   if (!view) {
-    id<MTLTexture> whole = replacement.texture;
+    id<MTLTexture> whole = bloody ? state->shown.texture : replacement->texture;
     view = [whole newTextureViewWithPixelFormat:whole.pixelFormat
                                     textureType:MTLTextureType2DArray
                                          levels:NSMakeRange(0, whole.mipmapLevelCount)
@@ -658,3 +876,25 @@ void* View(const void* texture, const uint8_t* swizzle) {
 }
 
 }  // namespace texture_mods
+
+// Blood falls on the mat around a place given in centimeters from the ring's middle. `kind` is a
+// mat_blood::Kind. For the app, from any thread.
+extern "C" __attribute__((visibility("default"))) void RexMetalSpillBlood(float x, float z,
+                                                                          uint32_t kind,
+                                                                          uint32_t seed) {
+  using namespace texture_mods;
+  State* state = Current();
+  std::lock_guard lock(state->mutex);
+  state->spills.push_back({x, z, mat_blood::Kind(std::min(kind, 2u)), seed});
+  state->anyBlood.store(true, std::memory_order_release);
+}
+
+// Takes it all away.
+extern "C" __attribute__((visibility("default"))) void RexMetalCleanMat() {
+  using namespace texture_mods;
+  State* state = Current();
+  std::lock_guard lock(state->mutex);
+  state->spills.clear();
+  state->clean = true;
+  state->anyBlood.store(true, std::memory_order_release);
+}

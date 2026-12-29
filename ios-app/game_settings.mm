@@ -28,6 +28,8 @@ extern std::atomic<float> g_shadow_strength;
 extern std::atomic<float> g_shadow_softness;
 extern std::atomic<float> g_crowd_share;
 extern std::atomic<float> g_blood_rate;
+extern std::atomic<void (*)(float, float, uint32_t, uint32_t)> g_spill_blood;
+extern std::atomic<void (*)()> g_clean_mat;
 
 namespace {
 struct Choice {
@@ -137,6 +139,19 @@ UISwitch* BodyStatusControl() {
   [control addAction:[UIAction actionWithHandler:^(UIAction* action) {
     [NSUserDefaults.standardUserDefaults setBool:!((UISwitch*)action.sender).isOn
                                           forKey:kHideBodiesPreference];
+    ApplyPictureQuality();
+  }] forControlEvents:UIControlEventValueChanged];
+  return control;
+}
+
+NSString* const kCleanMatPreference = @"CleanMat";
+
+UISwitch* MatBloodControl() {
+  UISwitch* control = [UISwitch new];
+  control.on = ![NSUserDefaults.standardUserDefaults boolForKey:kCleanMatPreference];
+  [control addAction:[UIAction actionWithHandler:^(UIAction* action) {
+    [NSUserDefaults.standardUserDefaults setBool:!((UISwitch*)action.sender).isOn
+                                          forKey:kCleanMatPreference];
     ApplyPictureQuality();
   }] forControlEvents:UIControlEventValueChanged];
   return control;
@@ -331,6 +346,15 @@ void ApplyPictureQuality() {
   g_scene_multisampling =
       !UsesMetalDriver() ||
       [NSUserDefaults.standardUserDefaults boolForKey:kMultisamplingPreference];
+  const bool matBlood = ![NSUserDefaults.standardUserDefaults boolForKey:kCleanMatPreference];
+  const auto cleanMat = MetalFunction<void (*)()>("RexMetalCleanMat");
+  g_clean_mat = cleanMat;
+  g_spill_blood = matBlood ? MetalFunction<void (*)(float, float, uint32_t, uint32_t)>(
+                                 "RexMetalSpillBlood")
+                           : nullptr;
+  if (!matBlood && cleanMat) {
+    cleanMat();
+  }
   const auto setOutput = MetalFunction<bool (*)(uint32_t, uint32_t)>("RexMetalSetOutput");
   if (!setOutput) {
     return;
@@ -544,6 +568,9 @@ UIView* CreateGameSettingsPanel(BOOL beforeLaunch, BOOL showHUD,
   AddSettingRow(rows, @"ขอบเงา", LevelControl(kShadowEdge));
   AddSettingRow(rows, @"ผู้ชมในสนาม", LevelControl(kCrowd));
   AddSettingRow(rows, @"เลือดออก (ต้องเปิดเลือดในเกมด้วย)", LevelControl(kBlood));
+  if (metal) {
+    AddSettingRow(rows, @"เลือดหยดบนพื้นเวที", MatBloodControl());
+  }
   auto& registry = rex::GetSettingsRegistry();
   for (const GraphicsOption& option : kGraphicsOptions) {
     if (metal && !option.metal) {
