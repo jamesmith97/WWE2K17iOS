@@ -67,6 +67,10 @@ std::atomic<float> g_blood_rate{4.0f};
 std::atomic<void (*)(float, float, uint32_t, uint32_t)> g_spill_blood{nullptr};
 std::atomic<void (*)()> g_clean_mat{nullptr};
 
+namespace {
+void KeepBloodAfterMatch(const PPCContext& caller, uint8_t* base);
+}  // namespace
+
 // Prepares a frame for the scene mode at +16 of the object in 83764A78. The mode sets the
 // multisampling and the steps that go with it: 0 is none and no steps; 1 and 2 are 2x and 4x in a
 // plain scene; 3 and 4, 5 and 6, and 7 and 8 are 2x and 4x with other steps. The console's 10 MB of
@@ -98,6 +102,7 @@ REX_HOOK_RAW(sub_8274AA08) {
   if (last.exchange(asked << 8 | given, std::memory_order_relaxed) != (asked << 8 | given)) {
     REXLOG_INFO("Scene mode: the game asks for {}, gets {}", asked, given);
   }
+  KeepBloodAfterMatch(ctx, base);
   __imp__sub_8274AA08(ctx, base);
 }
 
@@ -546,14 +551,147 @@ static void BleedWhenHurt(const PPCContext& caller, uint8_t* base) {
   }
 }
 
-// Makes a wrestler for a match, without blood. So the mat is clean again too.
+namespace {
+// The kind of scene: 1 is a match, 5 one that plays by itself, such as an entrance or the winner's
+// celebration.
+constexpr uint32_t kSceneKind = 0x834F5DF0;
+constexpr uint32_t kPlaysItself = 5;
+
+// The blood of the last match. The game makes the wrestlers anew for the scene after it, clean.
+struct LastBlood {
+  std::mutex mutex;  // The game may make wrestlers on a thread that loads.
+  // The wrestler's number (+112) and the most blood shown.
+  std::vector<std::pair<uint32_t, int>> levels;
+  StatusClock::time_point seen;
+
+  // Whether the match is so recent that a scene now belongs to it. With `mutex` held.
+  bool Recent(std::chrono::seconds most) const {
+    return !levels.empty() && StatusClock::now() - seen < most;
+  }
+};
+LastBlood g_last_blood;
+
+void RememberBlood(const uint8_t* base) {
+  constexpr uint32_t kPeople = 0x834F5D80;
+  if (LoadWord(base, kSceneKind) == kPlaysItself) {
+    return;
+  }
+  const std::lock_guard lock(g_last_blood.mutex);
+  for (uint32_t slot = 0; slot < 6; ++slot) {
+    const uint32_t wrestler = LoadWord(base, kPeople + slot * 4);
+    if (wrestler == 0 || LoadWord(base, wrestler + 240) == 0) {
+      continue;
+    }
+    const int level = base[wrestler + kBloodLevel];
+    if (level < 1 || level > 3) {
+      continue;
+    }
+    const uint32_t number = LoadWord(base, wrestler + 112);
+    const auto known = std::ranges::find(g_last_blood.levels, number,
+                                         &std::pair<uint32_t, int>::first);
+    if (known == g_last_blood.levels.end()) {
+      g_last_blood.levels.emplace_back(number, level);
+    } else {
+      known->second = std::max(known->second, level);
+    }
+    g_last_blood.seen = StatusClock::now();
+  }
+}
+
+// Shows the match's blood again in the scene after it. Once a second, because a wrestler's model can
+// come later than the wrestler; what already shows stays as it is.
+void KeepBloodAfterMatch(const PPCContext& caller, uint8_t* base) {
+  constexpr uint32_t kPeople = 0x834F5D80;
+  constexpr uint32_t kOption = kMatch + 15229;
+  static uint32_t last_kind = UINT32_MAX;
+  static StatusClock::time_point next;
+  static uint32_t restored[6];
+  const uint32_t kind = LoadWord(base, kSceneKind);
+  if (kind != last_kind) {
+    REXLOG_INFO("Scene kind: {}", kind);
+    last_kind = kind;
+    std::ranges::fill(restored, 0);
+  }
+  const auto now = StatusClock::now();
+  if (kind != kPlaysItself || now < next) {
+    return;
+  }
+  next = now + std::chrono::seconds(1);
+  std::vector<std::pair<uint32_t, int>> levels;
+  {
+    const std::lock_guard lock(g_last_blood.mutex);
+    if (!g_last_blood.Recent(std::chrono::seconds(60))) {
+      return;
+    }
+    levels = g_last_blood.levels;
+  }
+  PPCContext ctx = caller;
+  for (uint32_t slot = 0; slot < 6; ++slot) {
+    const uint32_t wrestler = LoadWord(base, kPeople + slot * 4);
+    if (wrestler == 0) {
+      continue;
+    }
+    const auto known = std::ranges::find(levels, LoadWord(base, wrestler + 112),
+                                         &std::pair<uint32_t, int>::first);
+    if (known == levels.end()) {
+      continue;
+    }
+    ctx.r3.u64 = LoadWord(base, wrestler + 4032);
+    sub_822878F0(ctx, base);
+    const uint32_t face = ctx.r3.u32;
+    if (face == 0 || LoadWord(base, face + 36) == 0) {
+      continue;
+    }
+    const int before = base[wrestler + kBloodLevel];
+    // With the option off this would take the blood away, and the scene may have reset it.
+    const uint8_t option = std::exchange(base[kOption], uint8_t{1});
+    for (int level = 0; level < known->second; ++level) {
+      ctx.r3.u64 = wrestler;
+      ctx.r4.u64 = 0;
+      ctx.r5.u64 = static_cast<uint64_t>(level);
+      sub_824D5A08(ctx, base);
+    }
+    base[kOption] = option;
+    if (restored[slot] != wrestler) {
+      restored[slot] = wrestler;
+      REXLOG_INFO("Blood: after the match, wrestler {} ({}), level {} to {}, option {}", slot,
+                  known->first, before, known->second, option);
+    }
+  }
+}
+}  // namespace
+
+// Makes a wrestler, without blood. So the mat is clean again too, except for the scene after a match.
 REX_EXTERN(__imp__sub_824BC748);
 REX_HOOK_RAW(sub_824BC748) {
+  const uint32_t kind = LoadWord(base, kSceneKind);
+  bool after_match = false;
+  {
+    const std::lock_guard lock(g_last_blood.mutex);
+    after_match = kind == kPlaysItself && g_last_blood.Recent(std::chrono::seconds(60));
+    if (!after_match) {
+      g_last_blood.levels.clear();
+    }
+  }
+  REXLOG_INFO("Wrestler made in scene kind {}{}", kind, after_match ? ", after the match" : "");
   const auto clean = g_clean_mat.load(std::memory_order_relaxed);
-  if (clean && g_mat_bloody.exchange(false, std::memory_order_relaxed)) {
+  if (!after_match && clean && g_mat_bloody.exchange(false, std::memory_order_relaxed)) {
     clean();
   }
   __imp__sub_824BC748(ctx, base);
+}
+
+// Fills in the settings of a new match, so the blood of the last one is over. The first seconds after
+// a match don't count, in case the scene after it comes through here.
+REX_EXTERN(__imp__sub_822630B0);
+REX_HOOK_RAW(sub_822630B0) {
+  {
+    const std::lock_guard lock(g_last_blood.mutex);
+    if (!g_last_blood.Recent(std::chrono::seconds(3))) {
+      g_last_blood.levels.clear();
+    }
+  }
+  __imp__sub_822630B0(ctx, base);
 }
 
 // Runs with every step of a match.
@@ -563,6 +701,7 @@ REX_HOOK_RAW(sub_82456898) {
   ReadBodyStatus(ctx, base);
   BleedWhenHurt(ctx, base);
   SpillBlood(base);
+  RememberBlood(base);
 }
 
 // Draws the name and the meters of one wrestler.
