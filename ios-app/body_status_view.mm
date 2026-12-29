@@ -11,7 +11,7 @@
 #include <vector>
 
 namespace {
-constexpr CGFloat kPersonWidth = 40;
+constexpr CGFloat kPersonWidth = 46;
 constexpr CGFloat kHeight = 57;
 constexpr CGFloat kFigureHeight = 43;
 
@@ -203,11 +203,10 @@ void DrawFigure(const WrestlerStatus& status) {
   NSMutableParagraphStyle* centred = [NSMutableParagraphStyle new];
   centred.alignment = NSTextAlignmentCenter;
   centred.lineBreakMode = NSLineBreakByTruncatingTail;
-  NSDictionary* style = @{
-    NSFontAttributeName : [UIFont systemFontOfSize:7 weight:UIFontWeightSemibold],
+  NSMutableDictionary* style = [@{
     NSForegroundColorAttributeName : [UIColor colorWithWhite:1 alpha:0.95],
     NSParagraphStyleAttributeName : centred,
-  };
+  } mutableCopy];
   CGContextRef context = UIGraphicsGetCurrentContext();
   for (size_t i = 0; i < _shown.size(); ++i) {
     // From the edge of the screen inwards.
@@ -218,6 +217,12 @@ void DrawFigure(const WrestlerStatus& status) {
     DrawFigure(_shown[i]);
     CGContextRestoreGState(context);
     NSString* name = [NSString stringWithUTF8String:_shown[i].name.c_str()] ?: @"";
+    // A long name is written smaller.
+    CGFloat size = 7.5;
+    do {
+      size -= 0.5;
+      style[NSFontAttributeName] = [UIFont systemFontOfSize:size weight:UIFontWeightSemibold];
+    } while (size > 4.5 && [name sizeWithAttributes:style].width > step - 2);
     [name drawInRect:CGRectMake(left + 1, kFigureHeight + 4, step - 2, 10) withAttributes:style];
   }
 }
