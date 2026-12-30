@@ -32,6 +32,7 @@ extern std::atomic<float> g_shadow_strength;
 extern std::atomic<float> g_shadow_softness;
 extern std::atomic<float> g_crowd_share;
 extern std::atomic<float> g_blood_rate;
+extern std::atomic<float> g_hair_softness;
 extern std::atomic<void (*)(float, float, uint32_t, uint32_t)> g_spill_blood;
 extern std::atomic<void (*)()> g_clean_mat;
 
@@ -214,6 +215,8 @@ const LevelChoice kCrowdShares[] = {
     {@"ปิด", 0.0f}, {@"น้อย", 0.25f}, {@"ครึ่งหนึ่ง", 0.5f}, {@"ตามเกม", 1.0f}};
 const LevelChoice kBloodRates[] = {
     {@"ตามเกม", 1.0f}, {@"บ่อย", 4.0f}, {@"บ่อยมาก", 10.0f}};
+const LevelChoice kHairSwings[] = {
+    {@"ตามเกม", 1.0f}, {@"นุ่ม", 0.45f}, {@"นุ่มมาก", 0.3f}};
 // The driver's levels.
 const LevelChoice kSharpnesses[] = {
     {@"นุ่ม", 0.0f}, {@"ปกติ", 1.0f}, {@"คม", 2.0f}, {@"คมสุด", 3.0f}};
@@ -222,8 +225,9 @@ const LevelOption kShadowEdge = {@"ShadowEdge", g_shadow_softness, kShadowEdges}
 const LevelOption kCrowd = {@"CrowdShare", g_crowd_share, kCrowdShares};
 const LevelOption kSharpness = {@"Sharpness", g_sharpness, kSharpnesses};
 const LevelOption kBlood = {@"BloodRate", g_blood_rate, kBloodRates, 4.0f};
+const LevelOption kHair = {@"HairSwing", g_hair_softness, kHairSwings, 0.45f};
 const LevelOption* const kLevelOptions[] = {&kShadowStrength, &kShadowEdge, &kCrowd, &kSharpness,
-                                            &kBlood};
+                                            &kBlood, &kHair};
 
 // The saved choice, or else the option's initial one.
 NSUInteger LevelIndex(const LevelOption& option) {
@@ -291,7 +295,7 @@ void UseRecommendedSettings(bool keepSaved) {
   if (!keepSaved) {
     for (const LevelOption* option : kLevelOptions) {
       // Not a matter of the phone.
-      if (option != &kBlood) {
+      if (option != &kBlood && option != &kHair) {
         [preferences removeObjectForKey:option->preference];
       }
     }
@@ -628,6 +632,7 @@ UIView* CreateGameSettingsPanel(BOOL beforeLaunch, BOOL showHUD,
   AddSettingRow(rows, @"ความเข้มของเงา", LevelControl(kShadowStrength));
   AddSettingRow(rows, @"ขอบเงา", LevelControl(kShadowEdge));
   AddSettingRow(rows, @"ผู้ชมในสนาม", LevelControl(kCrowd));
+  AddSettingRow(rows, @"การพลิ้วของเส้นผม", LevelControl(kHair));
   AddSettingRow(rows, @"เลือดออก (ต้องเปิดเลือดในเกมด้วย)", LevelControl(kBlood));
   if (metal) {
     AddSettingRow(rows, @"เลือดหยดบนพื้นเวที", MatBloodControl());

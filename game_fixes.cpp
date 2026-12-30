@@ -6,6 +6,7 @@
 #include "wwe2k17_pch.h"
 
 #include "body_status.h"
+#include "hair_swing.h"
 
 #include <sched.h>
 #include <time.h>
@@ -19,6 +20,7 @@
 #include <cstring>
 #include <mutex>
 #include <string>
+#include <string_view>
 #include <utility>
 #include <vector>
 
@@ -60,6 +62,9 @@ std::atomic<bool> g_body_status{true};
 
 // How often a hit draws blood, against the game's own chance.
 std::atomic<float> g_blood_rate{4.0f};
+
+// How the wrestlers' hair swings: 1 as the game has it, less is softer (hair_swing.h).
+std::atomic<float> g_hair_softness{0.45f};
 
 // The Metal driver's functions for blood on the ring's mat (metal-driver/texture_mods.mm): the place
 // in the ring, the kind (0 a drip, 1 a hit, 2 a burst) and a seed. The app sets them once the driver
@@ -281,6 +286,82 @@ REX_HOOK_RAW(sub_824D9350) { ShowLevelsUpTo(ctx, base, __imp__sub_824D9350); }
 
 REX_EXTERN(__imp__sub_824D9400);
 REX_HOOK_RAW(sub_824D9400) { ShowLevelsUpTo(ctx, base, __imp__sub_824D9400); }
+
+namespace {
+// A wrestler's swinging strands: hair, but also beards, mask tails, belts and coats. Up to 16 of
+// them follow each other at +3840, 1696 bytes each, with their count at +3824. A strand has the
+// number of its model at +4, the bone it hangs from at +16, and the values in use from +1632 on.
+constexpr uint32_t kStrandCount = 3824;
+constexpr uint32_t kStrands = 3840;
+constexpr uint32_t kStrandSize = 1696;
+constexpr uint32_t kDrag = 1636;
+constexpr uint32_t kGravity = 1640;
+constexpr uint32_t kPull = 1656;
+
+float LoadFloat(const uint8_t* base, uint32_t address) {
+  return std::bit_cast<float>(LoadWord(base, address));
+}
+
+// Whether the strand hangs from the head, by the name of the bone. The model gives a bone by its
+// number with the function at +12 of its table, as 82491110 asks it.
+bool OnHead(const PPCContext& caller, uint8_t* base, uint32_t wrestler, uint32_t strand) {
+  constexpr std::string_view kHead = "Bip Head";
+  constexpr uint32_t kMainModel = 100;
+  const uint32_t number = LoadWord(base, strand + 4);
+  const uint32_t bone = LoadWord(base, strand + 16);
+  uint32_t model = 0;
+  if (number == kMainModel) {
+    const uint32_t body = LoadWord(base, wrestler + 32140);
+    model = body ? LoadWord(base, body + 116) : 0;
+  } else if (number < kMainModel) {
+    model = LoadWord(base, wrestler + (number + 7745) * 4);
+  }
+  if (model == 0 || static_cast<int32_t>(bone) < 0) {
+    return false;
+  }
+  PPCContext ctx = caller;
+  ctx.r3.u64 = model;
+  ctx.r4.u64 = bone;
+  REX_CALL_INDIRECT_FUNC(LoadWord(base, LoadWord(base, model) + 12));
+  // With the zero after it, so that no longer name fits.
+  return ctx.r3.u32 != 0 &&
+         std::memcmp(base + ctx.r3.u32, kHead.data(), kHead.size() + 1) == 0;
+}
+}  // namespace
+
+// Sets the values of strand r4 for the wrestler's speed (f1), every frame. So a change of the setting
+// shows at once.
+REX_EXTERN(__imp__sub_8248D038);
+REX_HOOK_RAW(sub_8248D038) {
+  const uint32_t wrestler = ctx.r3.u32;
+  const uint32_t strand = wrestler + kStrands + ctx.r4.u32 * kStrandSize;
+  __imp__sub_8248D038(ctx, base);
+  const float softness = g_hair_softness.load(std::memory_order_relaxed);
+  if (softness >= 1.0f || !OnHead(ctx, base, wrestler, strand)) {
+    return;
+  }
+  const hair::Swing swing = hair::Soften({LoadFloat(base, strand + kDrag),
+                                          LoadFloat(base, strand + kGravity),
+                                          LoadFloat(base, strand + kPull)},
+                                         softness);
+  StoreWord(base, strand + kDrag, std::bit_cast<uint32_t>(swing.drag));
+  StoreWord(base, strand + kGravity, std::bit_cast<uint32_t>(swing.gravity));
+  StoreWord(base, strand + kPull, std::bit_cast<uint32_t>(swing.pull));
+}
+
+// Reads a wrestler's tables of strands.
+REX_EXTERN(__imp__sub_82491E70);
+REX_HOOK_RAW(sub_82491E70) {
+  const uint32_t wrestler = ctx.r3.u32;
+  __imp__sub_82491E70(ctx, base);
+  const uint32_t count = std::min(LoadWord(base, wrestler + kStrandCount), 16u);
+  uint32_t hair = 0;
+  for (uint32_t i = 0; i < count; ++i) {
+    hair += OnHead(ctx, base, wrestler, wrestler + kStrands + i * kStrandSize);
+  }
+  REXLOG_INFO("Hair: {} strands, {} on the head, softness {}", count, hair,
+              g_hair_softness.load(std::memory_order_relaxed));
+}
 
 REX_EXTERN(sub_822878F0);
 REX_EXTERN(sub_825660D0);
