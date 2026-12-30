@@ -1,4 +1,5 @@
 #import "performance_hud.h"
+#import "game_settings.h"
 
 #include <algorithm>
 #include <mach/mach.h>
