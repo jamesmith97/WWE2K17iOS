@@ -5,6 +5,7 @@
 #import "mods.h"
 #include "device_profile.h"
 #include "glass.h"
+#include "heat_saver.h"
 #import "shader_store_sharing.h"
 
 #include "../renderer_options.h"
@@ -18,6 +19,9 @@
 
 #include <sys/utsname.h>
 
+#import <QuartzCore/QuartzCore.h>
+
+#include <rex/logging/log_category.h>
 #include <rex/settings_registry.h>
 
 #include "../body_status.h"
@@ -126,6 +130,24 @@ UISwitch* FxaaControl() {
   [control addAction:[UIAction actionWithHandler:^(UIAction* action) {
     [NSUserDefaults.standardUserDefaults setBool:((UISwitch*)action.sender).isOn
                                           forKey:kFxaaPreference];
+    ApplyPictureQuality();
+  }] forControlEvents:UIControlEventValueChanged];
+  return control;
+}
+
+NSString* const kKeepPictureWhenHotPreference = @"KeepPictureWhenHot";
+HeatSaver g_heat_saver;
+int g_saving = 0;
+
+UISwitch* HeatSaverControl() {
+  UISwitch* control = [UISwitch new];
+  control.on =
+      ![NSUserDefaults.standardUserDefaults boolForKey:kKeepPictureWhenHotPreference];
+  [control addAction:[UIAction actionWithHandler:^(UIAction* action) {
+    [NSUserDefaults.standardUserDefaults setBool:!((UISwitch*)action.sender).isOn
+                                          forKey:kKeepPictureWhenHotPreference];
+    g_heat_saver.Reset();
+    g_saving = 0;
     ApplyPictureQuality();
   }] forControlEvents:UIControlEventValueChanged];
   return control;
@@ -342,6 +364,9 @@ void ApplyPictureQuality() {
   for (const LevelOption* option : kLevelOptions) {
     option->value = option->choices[LevelIndex(*option)].value;
   }
+  if (g_saving >= 2) {
+    g_crowd_share = std::min(g_crowd_share.load(), 0.25f);
+  }
   g_body_status = ![NSUserDefaults.standardUserDefaults boolForKey:kHideBodiesPreference];
   g_scene_multisampling =
       !UsesMetalDriver() ||
@@ -368,13 +393,41 @@ void ApplyPictureQuality() {
     const CGSize screen = UIScreen.mainScreen.nativeBounds.size;
     height = std::clamp<uint32_t>(uint32_t(std::min(screen.width, screen.height)), 720, 1440);
   }
-  setOutput(height, quality != 0);
+  if (g_saving >= 1) {
+    height = std::min<uint32_t>(height, g_saving >= 3 ? 720 : 1080);
+  }
+  setOutput(height, height > 720);
   if (const auto setFxaa = MetalFunction<void (*)(bool)>("RexMetalSetFxaa")) {
-    setFxaa([NSUserDefaults.standardUserDefaults boolForKey:kFxaaPreference]);
+    setFxaa(g_saving < 2 && [NSUserDefaults.standardUserDefaults boolForKey:kFxaaPreference]);
   }
   if (const auto setSharpness = MetalFunction<void (*)(uint32_t)>("RexMetalSetSharpness")) {
     setSharpness(uint32_t(g_sharpness.load()));
   }
+}
+
+void SavePowerWhenHot(double fps) {
+  if (!UsesMetalDriver() ||
+      [NSUserDefaults.standardUserDefaults boolForKey:kKeepPictureWhenHotPreference]) {
+    return;
+  }
+  double aim = 60.0;
+  if (const auto limit = rex::GetSettingsRegistry().Find("gpu.frame_limit")) {
+    const double chosen = std::atof((*limit)->GetText().c_str());
+    aim = chosen > 0.0 ? std::min(chosen, aim) : aim;
+  }
+  const int heat = int(NSProcessInfo.processInfo.thermalState);
+  const int saving =
+      g_heat_saver.Update(CACurrentMediaTime(), heat, MatchRunning(), fps, aim);
+  if (saving != g_saving) {
+    REXLOG_INFO("Heat: state {}, {:.0f} FPS, {}; picture saving {} to {}", heat, fps,
+                MatchRunning() ? "match" : "no match", g_saving, saving);
+    g_saving = saving;
+    ApplyPictureQuality();
+  }
+}
+
+bool SavingPower() {
+  return g_saving > 0;
 }
 
 void AppendGraphicsPreferences(std::vector<std::string>& arguments) {
@@ -569,6 +622,7 @@ UIView* CreateGameSettingsPanel(BOOL beforeLaunch, BOOL showHUD,
     [rows addArrangedSubview:PictureQualityHelp()];
     AddSettingRow(rows, @"ความคมของภาพ (1080p และเต็มจอ)", LevelControl(kSharpness));
     AddSettingRow(rows, @"ลบรอยหยัก (FXAA)", FxaaControl());
+    AddSettingRow(rows, @"ลดภาพเองเมื่อเครื่องร้อน (เย็นลงแล้วคืนให้)", HeatSaverControl());
     AddSettingRow(rows, @"ลบรอยหยักแบบละเอียด (MSAA ของเกม กินแรงมาก)", MultisamplingControl());
   }
   AddSettingRow(rows, @"ความเข้มของเงา", LevelControl(kShadowStrength));

@@ -55,6 +55,11 @@ jobs:
           "$RUNNER_TEMP/game_files_test"
           c++ -std=c++20 tests/mod_files_test.cpp -o "$RUNNER_TEMP/mod_files_test"
           "$RUNNER_TEMP/mod_files_test"
+          c++ -std=c++20 tests/heat_saver_test.cpp -o "$RUNNER_TEMP/heat_saver_test"
+          "$RUNNER_TEMP/heat_saver_test"
+          c++ -std=c++20 -Imetal-driver -Imetal-driver/tests/stubs metal-driver/made_pipelines.cc \
+            metal-driver/tests/made_pipelines_test.cc -o "$RUNNER_TEMP/made_pipelines_test"
+          "$RUNNER_TEMP/made_pipelines_test"
 
       - name: Translate the game
         id: translate

@@ -805,7 +805,9 @@ CGPoint KeepControlInside(CGPoint center, CGSize size, CGRect area) {
   if (now - _lastSample < 500ms) {
     return;
   }
-  [_stats updateWithFPS:_graphics->GetFrameStats().fps];
+  const double fps = _graphics->GetFrameStats().fps;
+  SavePowerWhenHot(fps);
+  [_stats updateWithFPS:fps];
   _lastSample = now;
 }
 

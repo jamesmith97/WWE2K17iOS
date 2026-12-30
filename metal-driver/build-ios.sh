@@ -55,9 +55,12 @@ for f in $AS/astcenc_*.cpp $D/packed_picture.cc; do
 done
 # Where the memory goes.
 eval /usr/bin/c++ -x objective-c++ -fblocks -I$D/shim $FLAGS -std=gnu++23 -I$SDK/include -Wno-error -c $D/memory_use.mm -o $OBJ/memory_use.o
+# The pipelines XeniOS makes while drawing, made ahead at the next start.
+eval /usr/bin/c++ -x objective-c++ -fblocks -I$D/shim $FLAGS -std=gnu++23 -I$SDK/include -Wno-error -c $D/made_pipelines.cc -o $OBJ/made_pipelines.o
 # XeniOS sources that call these. The objects replace those recompile.py made of the same sources.
 GPU_FLAGS=$(python3 $D/flags.py $XB xenia-gpu-metal metal_command_processor.cc)
-for f in command_processor:command-processor texture_cache:texture-cache heap_pool:heap-pool argument_binder:argument-binder; do
+for f in command_processor:command-processor texture_cache:texture-cache heap_pool:heap-pool argument_binder:argument-binder \
+    transfer_encoder:transfer-encoder resolve_encoder:resolve-encoder; do
   source=metal_${f%%:*}.cc
   patch -s -o $OBJ/$source $XS/src/xenia/gpu/metal/$source $D/${f##*:}.patch
   eval /usr/bin/c++ -I$D/shim $GPU_FLAGS -I$D -c $OBJ/$source -o $OBJ/xenia-gpu-metal__$source.o

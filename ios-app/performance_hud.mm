@@ -181,7 +181,8 @@ UIColor* ThermalColor(NSProcessInfoThermalState state) {
   const NSProcessInfoThermalState state = NSProcessInfo.processInfo.thermalState;
   _thermalDot.backgroundColor = ThermalColor(state);
   _thermal.textColor = ThermalColor(state);
-  _thermal.text = [@"อุณหภูมิ: " stringByAppendingString:ThermalLabel(state)];
+  _thermal.text = [NSString stringWithFormat:@"อุณหภูมิ: %@%@", ThermalLabel(state),
+                                             SavingPower() ? @" (ลดภาพ)" : @""];
   [self setNeedsLayout];
 }
 @end

@@ -14,9 +14,12 @@ struct WrestlerStatus {
   bool operator==(const WrestlerStatus&) const = default;
 };
 
-// Whether to read it at all. The app's settings change it at any time.
+// Whether BodyStatus tells anything. The app's settings change it at any time.
 extern std::atomic<bool> g_body_status;
 
 // The wrestlers of the match being played, in the game's order. Empty in menus and while the match
 // is paused.
 std::vector<WrestlerStatus> BodyStatus();
+
+// Whether a match is being played: not in menus, scenes and pauses.
+bool MatchRunning();

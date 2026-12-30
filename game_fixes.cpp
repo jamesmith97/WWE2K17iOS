@@ -408,10 +408,16 @@ StatusClock::time_point g_status_time;
 
 std::vector<WrestlerStatus> BodyStatus() {
   const std::lock_guard lock(g_status_mutex);
-  if (StatusClock::now() - g_status_time > std::chrono::seconds(1)) {
+  if (!g_body_status.load(std::memory_order_relaxed) ||
+      StatusClock::now() - g_status_time > std::chrono::seconds(1)) {
     return {};
   }
   return g_statuses;
+}
+
+bool MatchRunning() {
+  const std::lock_guard lock(g_status_mutex);
+  return StatusClock::now() - g_status_time <= std::chrono::seconds(1) && !g_statuses.empty();
 }
 
 REX_EXTERN(sub_822F1998);
@@ -423,9 +429,6 @@ REX_EXTERN(sub_82258E00);
 // at +3380 their own data, with their number at +252.
 static void ReadBodyStatus(const PPCContext& caller, uint8_t* base) {
   constexpr uint32_t kPeople = 0x834F5D80;
-  if (!g_body_status.load(std::memory_order_relaxed)) {
-    return;
-  }
   const auto now = StatusClock::now();
   {
     const std::lock_guard lock(g_status_mutex);

@@ -13,6 +13,11 @@ void AppendGraphicsPreferences(std::vector<std::string>& arguments);
 // Sets the Metal driver's output size, upscaling and FXAA to the saved choices. UI thread, once the
 // driver runs.
 void ApplyPictureQuality();
+// Simplifies the picture when the phone is hot, if the player lets it, and brings it back after.
+// Every half a second while the game runs, with its frame rate. UI thread.
+void SavePowerWhenHot(double fps);
+// Whether the picture is being simplified now. UI thread.
+bool SavingPower();
 // The saved picture settings in a few words.
 NSString* PictureSummary();
 // The HUD is shown unless this preference is set.
