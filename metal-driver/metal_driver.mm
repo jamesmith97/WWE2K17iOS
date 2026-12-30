@@ -62,6 +62,7 @@
 #include "sharp_upscale.h"
 #include "imgui_overlay.h"
 #include "pass_timing.h"
+#include "known_pipelines.h"
 #include "made_pipelines.h"
 #include "memory_use.h"
 #include "stall_trace.h"
@@ -564,7 +565,7 @@ class MetalDriver final : public rex::gpu::IXenosGraphicsDriver {
     static std::once_flag logging_once;
     std::call_once(logging_once, [] {
       xe::InitializeLogging("rexgpu-xenos-metal");
-      made_pipelines::SetFolder(ShaderStorageRoot().string());
+      made_pipelines::SetFolder(ShaderStorageRoot().string(), made_pipelines::kKnown);
       ApplyRendererOptions();
     });
     return {};

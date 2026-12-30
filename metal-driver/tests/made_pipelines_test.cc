@@ -36,7 +36,23 @@ int main() {
   assert(Listed("tile", 3).empty());
   assert(std::filesystem::exists(file));
 
-  // A start that ended while making them leaves no list for the next one.
-  made_pipelines::MakeAgain("tile", 2, [&](const Words&) { assert(!std::filesystem::exists(file)); });
+  // Known ones count as listed, also without a file.
+  constexpr const char* kKnown[] = {"tile 1 2", "clear a"};
+  made_pipelines::SetFolder(folder.string(), kKnown);
+  assert((Listed("tile", 2) == std::vector<Words>{{1, 2}}));
+  assert((Listed("clear", 1) == std::vector<Words>{{10}}));
+  std::filesystem::remove(file);
+  made_pipelines::SetFolder(folder.string(), kKnown);
+  assert(Listed("clear", 1).size() == 1);
+  assert(std::filesystem::is_empty(folder));
+
+  // A start that ended while making them leaves none for the next one.
+  made_pipelines::MakeAgain("tile", 2, [&](const Words&) {
+    std::filesystem::copy(folder / "made-pipelines-1.txt.busy", folder / "kept");
+  });
+  std::filesystem::rename(folder / "kept", folder / "made-pipelines-1.txt.busy");
+  made_pipelines::SetFolder(folder.string(), kKnown);
+  assert(Listed("tile", 2).empty());
+  assert(std::filesystem::is_empty(folder));
   std::puts("made_pipelines_test passed");
 }

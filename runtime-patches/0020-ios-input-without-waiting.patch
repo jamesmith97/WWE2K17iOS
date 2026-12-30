@@ -1,0 +1,16 @@
+--- a/src/hid/sdl3/sdl3_input_driver.cpp
++++ b/src/hid/sdl3/sdl3_input_driver.cpp
+@@ -402,6 +402,13 @@
+   if (!running || !events_up) {
+     return;
+   }
++#ifdef SDL_PLATFORM_IOS
++  // The main thread's own loop pumps every millisecond while a pad is open. Waiting for that thread
++  // here holds up the game, several times a frame, for as long as the app's interface keeps it busy.
++  if (!SDL_IsMainThread()) {
++    return;
++  }
++#endif
+   std::ignore = context->RunOnUIThread([] { SDL_PumpEvents(); });
+ }
+ 

@@ -8,13 +8,14 @@
 #include <chrono>
 #include <cstdint>
 #include <functional>
+#include <span>
 #include <string>
 #include <vector>
 
 namespace made_pipelines {
 
-// The folder of the list. Before the first pipeline.
-void SetFolder(const std::string& folder);
+// The folder of the list, and pipelines to list from the start. Before the first pipeline.
+void SetFolder(const std::string& folder, std::span<const char* const> known = {});
 
 // Put in the scope that makes a pipeline: at the scope's end, logs the time that took and adds the
 // pipeline to the list. `words` are all it takes to make it again.
