@@ -1,5 +1,6 @@
 // Enlarges the finished picture to the screen in the one pass that has to be drawn anyway: a bicubic
-// filter a little sharper than Catmull-Rom, kept from ringing around strong edges.
+// filter a little sharper than Catmull-Rom, kept from ringing around strong edges. The player's
+// choice of picture tone is applied there too.
 #include <metal_stdlib>
 using namespace metal;
 
@@ -23,15 +24,38 @@ constant float kSharpness [[function_constant(0)]];  // Of the filter: 0.5 is Ca
 constant float kDetail [[function_constant(1)]];     // Added difference from the texels around.
 constant float kRoom [[function_constant(2)]];       // Allowed past them, as a share of their range.
 
+constant bool kEnlarge [[function_constant(3)]];     // Or else the picture fits as it is.
+constant bool kToned [[function_constant(4)]];
+
+struct ToneConstants {
+  float4 gain;    // Of red, green and blue, and the saturation.
+  float4 curves;  // Brightness and contrast, 0 for none.
+};
+
+// Black and white stay as they are, whatever the brightness and the contrast.
+static float3 toned(float3 color, constant ToneConstants& tone) {
+  const float gray = dot(color, float3(0.2126f, 0.7152f, 0.0722f));
+  color = saturate(mix(float3(gray), color, tone.gain.w) * tone.gain.rgb);
+  color += tone.curves.x * color * (1.0f - color);
+  color += tone.curves.y * color * (1.0f - color) * (2.0f * color - 1.0f);
+  return color;
+}
+
 fragment half4 sharp_upscale_ps(float4 position [[position]],
                                 constant SourceConstants& constants [[buffer(0)]],
+                                constant ToneConstants& tone [[buffer(1), function_constant(kToned)]],
                                 texture2d<float> source [[texture(0)]]) {
   constexpr sampler smooth(filter::linear, address::clamp_to_edge);
   constexpr sampler exact(filter::nearest, address::clamp_to_edge);
   const float2 size = float2(source.get_width(), source.get_height());
   const float2 texel = 1.0f / size;
-  const float2 at =
-      (position.xy - float2(constants.outputOffset)) * constants.outputSizeInverse * size - 0.5f;
+  const float2 place =
+      (position.xy - float2(constants.outputOffset)) * constants.outputSizeInverse;
+  if (!kEnlarge) {
+    const float3 color = source.sample(smooth, place).rgb;
+    return half4(half3(kToned ? toned(color, tone) : color), 1.0h);
+  }
+  const float2 at = place * size - 0.5f;
   const float2 base = floor(at);
   const float2 f = at - base;
 
@@ -70,5 +94,6 @@ fragment half4 sharp_upscale_ps(float4 position [[position]],
   const float3 low = min(min(p, q), min(r, s));
   const float3 high = max(max(p, q), max(r, s));
   const float3 room = (high - low) * kRoom + 0.004f;
-  return half4(half3(saturate(clamp(sharp, low - room, high + room))), 1.0h);
+  const float3 color = saturate(clamp(sharp, low - room, high + room));
+  return half4(half3(kToned ? toned(color, tone) : color), 1.0h);
 }

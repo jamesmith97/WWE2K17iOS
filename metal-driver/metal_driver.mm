@@ -848,6 +848,14 @@ extern "C" __attribute__((visibility("default"))) void RexMetalSetSharpness(uint
   SetSharpness(level);
 }
 
+// The picture's tone, each from -1 to 1, 0 for the game's own. UI thread.
+extern "C" __attribute__((visibility("default"))) void RexMetalSetTone(float brightness,
+                                                                       float contrast,
+                                                                       float saturation,
+                                                                       float warmth) {
+  SetTone(brightness, contrast, saturation, warmth);
+}
+
 // Records one frame into the folder: a trace (.xtr) and the finished picture (.png). UI thread only.
 // False when no title is running.
 extern "C" __attribute__((visibility("default"))) bool RexMetalCaptureFrame(const char* folder) {

@@ -11,8 +11,11 @@
 #include "../renderer_options.h"
 
 #include <algorithm>
+#include <array>
 #include <atomic>
+#include <cmath>
 #include <cstdlib>
+#include <iterator>
 #include <span>
 #include <string>
 #include <string_view>
@@ -262,6 +265,53 @@ UISegmentedControl* LevelControl(const LevelOption& option) {
   return control;
 }
 
+// The picture's tone: four numbers from -100 to 100, 0 for the game's own. The driver applies them
+// (sharp_upscale.metal).
+struct TonePart {
+  NSString* title;
+  NSString* preference;
+};
+const TonePart kToneParts[] = {{@"ความสว่าง", @"ToneBrightness"},
+                               {@"คอนทราสต์", @"ToneContrast"},
+                               {@"ความสดของสี", @"ToneSaturation"},
+                               {@"สีเย็น / สีอุ่น", @"ToneWarmth"}};
+using ToneValues = std::array<int, std::size(kToneParts)>;
+struct TonePreset {
+  NSString* title;
+  ToneValues values;
+};
+const TonePreset kTonePresets[] = {
+    {@"ตามเกม", {0, 0, 0, 0}},         {@"สดใส", {10, 25, 35, 0}},
+    {@"ถ่ายทอดสด", {20, 15, 15, -15}},  {@"อบอุ่น", {5, 15, 10, 45}},
+    {@"เย็น", {0, 20, 0, -45}},         {@"ภาพยนตร์", {-10, 45, -25, 20}},
+    {@"ขาวดำ", {0, 30, -100, 0}}};
+
+ToneValues SavedTone() {
+  ToneValues values;
+  for (size_t i = 0; i < values.size(); ++i) {
+    values[i] = int([NSUserDefaults.standardUserDefaults integerForKey:kToneParts[i].preference]);
+  }
+  return values;
+}
+
+void SaveTone(const ToneValues& values) {
+  for (size_t i = 0; i < values.size(); ++i) {
+    [NSUserDefaults.standardUserDefaults setInteger:values[i] forKey:kToneParts[i].preference];
+  }
+}
+
+NSString* ToneName(const ToneValues& values) {
+  const auto preset = std::ranges::find(kTonePresets, values, &TonePreset::values);
+  return preset == std::end(kTonePresets) ? @"กำหนดเอง" : preset->title;
+}
+
+void ApplyTone() {
+  if (const auto setTone = MetalFunction<void (*)(float, float, float, float)>("RexMetalSetTone")) {
+    const ToneValues values = SavedTone();
+    setTone(values[0] / 100.0f, values[1] / 100.0f, values[2] / 100.0f, values[3] / 100.0f);
+  }
+}
+
 UILabel* PictureQualityHelp() {
   UILabel* label = [UILabel new];
   label.text = @"เกมวาดภาพที่ 720p เสมอ แบบ 1080p และเต็มจอขยายภาพให้คมโดยแทบไม่กินแรงเครื่อง";
@@ -360,6 +410,9 @@ NSString* PictureSummary() {
   add(@"เงา", kShadowStrength);
   add(@"ผู้ชม", kCrowd);
   add(@"ความคม", kSharpness);
+  if (const ToneValues tone = SavedTone(); tone != ToneValues{}) {
+    [changes appendFormat:@" โทน: %@", ToneName(tone)];
+  }
   return [NSString stringWithFormat:@"%@%@%@%@", kNames[PictureQuality()], fxaa ? @" + FXAA" : @"",
                                     multisampling ? @" + MSAA" : @"", changes];
 }
@@ -407,6 +460,7 @@ void ApplyPictureQuality() {
   if (const auto setSharpness = MetalFunction<void (*)(uint32_t)>("RexMetalSetSharpness")) {
     setSharpness(uint32_t(g_sharpness.load()));
   }
+  ApplyTone();
 }
 
 void SavePowerWhenHot(double fps) {
@@ -498,6 +552,93 @@ void AddSettingRow(UIStackView* rows, NSString* title, UIControl* control, bool 
   [row.heightAnchor constraintGreaterThanOrEqualToConstant:44].active = YES;
   [rows addArrangedSubview:row];
   control.accessibilityLabel = title;
+}
+
+// The choice of a tone and a slider for each part of it. `peek` is called with the row in use, to
+// clear the rest of the panel off the picture, and with nil after.
+void AddToneRows(UIStackView* rows, void (^peek)(UIView* row)) {
+  UIButtonConfiguration* look = [UIButtonConfiguration grayButtonConfiguration];
+  look.image = [UIImage systemImageNamed:@"chevron.up.chevron.down"];
+  look.imagePlacement = NSDirectionalRectEdgeTrailing;
+  look.imagePadding = 6;
+  look.preferredSymbolConfigurationForImage =
+      [UIImageSymbolConfiguration configurationWithPointSize:11];
+  UIButton* presets = [UIButton buttonWithConfiguration:look primaryAction:nil];
+  presets.showsMenuAsPrimaryAction = YES;
+  AddSettingRow(rows, @"โทนภาพ", presets);
+
+  UIView* presetRow = rows.arrangedSubviews.lastObject;
+
+  // Found by tag, so that the controls' own actions do not keep them alive.
+  constexpr NSInteger kSliderTag = 100;
+  constexpr NSInteger kNumberTag = 200;
+  __weak UIStackView* weakRows = rows;
+  __weak UIButton* weakPresets = presets;
+  __weak UIView* weakPresetRow = presetRow;
+  void (^show)(void) = ^{
+    const ToneValues values = SavedTone();
+    for (size_t i = 0; i < values.size(); ++i) {
+      UISlider* slider = (UISlider*)[weakRows viewWithTag:kSliderTag + NSInteger(i)];
+      UILabel* number = (UILabel*)[weakRows viewWithTag:kNumberTag + NSInteger(i)];
+      if (!slider.isTracking) {
+        slider.value = values[i];
+      }
+      slider.accessibilityValue = [NSString stringWithFormat:@"%d", values[i]];
+      number.text = [NSString stringWithFormat:values[i] ? @"%+d" : @"%d", values[i]];
+    }
+    [weakPresets setTitle:ToneName(values) forState:UIControlStateNormal];
+  };
+
+  for (size_t i = 0; i < std::size(kToneParts); ++i) {
+    const TonePart& part = kToneParts[i];
+    UISlider* slider = [UISlider new];
+    slider.tag = kSliderTag + NSInteger(i);
+    slider.minimumValue = -100;
+    slider.maximumValue = 100;
+    [slider.widthAnchor constraintGreaterThanOrEqualToConstant:190].active = YES;
+    UILabel* number = [UILabel new];
+    number.tag = kNumberTag + NSInteger(i);
+    number.font = [UIFont monospacedDigitSystemFontOfSize:14 weight:UIFontWeightRegular];
+    number.textColor = UIColor.secondaryLabelColor;
+    number.textAlignment = NSTextAlignmentRight;
+    [number.widthAnchor constraintEqualToConstant:42].active = YES;
+    AddSettingRow(rows, part.title, slider);
+    UIStackView* row = (UIStackView*)rows.arrangedSubviews.lastObject;
+    [row addArrangedSubview:number];
+    __weak UIView* weakRow = row;
+    NSString* preference = part.preference;
+    [slider addAction:[UIAction actionWithHandler:^(UIAction* action) {
+      // The middle is easy to come back to.
+      const int value = int(std::lround(((UISlider*)action.sender).value));
+      [NSUserDefaults.standardUserDefaults setInteger:std::abs(value) < 4 ? 0 : value
+                                               forKey:preference];
+      show();
+      ApplyTone();
+    }] forControlEvents:UIControlEventValueChanged];
+    [slider addAction:[UIAction actionWithHandler:^(UIAction*) { peek(weakRow); }]
+        forControlEvents:UIControlEventTouchDown];
+    [slider addAction:[UIAction actionWithHandler:^(UIAction*) { peek(nil); }]
+        forControlEvents:UIControlEventTouchUpInside | UIControlEventTouchUpOutside |
+                         UIControlEventTouchCancel];
+  }
+
+  NSMutableArray<UIAction*>* choices = [NSMutableArray array];
+  for (const TonePreset& preset : kTonePresets) {
+    const ToneValues values = preset.values;
+    [choices addObject:[UIAction actionWithTitle:preset.title
+                                           image:nil
+                                      identifier:nil
+                                         handler:^(UIAction*) {
+      SaveTone(values);
+      show();
+      ApplyTone();
+      peek(weakPresetRow);
+      dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 1500 * NSEC_PER_MSEC),
+                     dispatch_get_main_queue(), ^{ peek(nil); });
+    }]];
+  }
+  presets.menu = [UIMenu menuWithChildren:choices];
+  show();
 }
 
 UISegmentedControl* GraphicsControl(const GraphicsOption& option, std::string_view selected,
@@ -625,6 +766,23 @@ UIView* CreateGameSettingsPanel(BOOL beforeLaunch, BOOL showHUD,
     AddSettingRow(rows, @"ความละเอียดภาพ", PictureQualityControl());
     [rows addArrangedSubview:PictureQualityHelp()];
     AddSettingRow(rows, @"ความคมของภาพ (1080p และเต็มจอ)", LevelControl(kSharpness));
+    __weak UIView* weakBackdrop = backdrop;
+    __weak UIView* weakCard = card;
+    __weak UIView* weakHeader = header;
+    __weak UIStackView* weakRows = rows;
+    UIColor* const dim = backdrop.backgroundColor;
+    UIColor* const fill = card.backgroundColor;
+    AddToneRows(rows, ^(UIView* used) {
+      if (beforeLaunch) {
+        return;  // No game behind the panel to look at.
+      }
+      weakBackdrop.backgroundColor = used ? UIColor.clearColor : dim;
+      weakCard.backgroundColor = used ? UIColor.clearColor : fill;
+      weakHeader.alpha = used ? 0 : 1;
+      for (UIView* row in weakRows.arrangedSubviews) {
+        row.alpha = used && row != used ? 0 : 1;
+      }
+    });
     AddSettingRow(rows, @"ลบรอยหยัก (FXAA)", FxaaControl());
     AddSettingRow(rows, @"ลดภาพเองเมื่อเครื่องร้อน (เย็นลงแล้วคืนให้)", HeatSaverControl());
     AddSettingRow(rows, @"ลบรอยหยักแบบละเอียด (MSAA ของเกม กินแรงมาก)", MultisamplingControl());
