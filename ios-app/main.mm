@@ -99,7 +99,9 @@ int main(int argc, char** argv) {
         "--title.game_root=" + disc,
         "--ui.sdl.high_pixel_density=false",
         "--apu.driver=remoteio",
-        "--hid.shared_pads=true",
+        // Each pad is a player of its own, in the order they connect. The touch controls are
+        // always the first player's (runtime-patches/0021-second-pad.patch).
+        "--hid.shared_pads=false",
         // Xbox system dialogs (keyboard, message boxes) answer with their default instead of
         // showing the runtime's window, which touch and gamepad input do not reach.
         "--kernel.headless=true",
@@ -132,12 +134,21 @@ int main(int argc, char** argv) {
     bool launched = false;
     if (game.Init(rex::CLIArgList::Parse(settings))) {
       GameOverlay* overlay = nil;
+      ExternalScreen* tv = nil;
       if (const auto window = game.GetUI().GetNativeWindow();
           window && window->type == rex::NativeWindow::Type::kUIKit) {
         UIWindow* uiWindow = (__bridge UIWindow*)window->window;
         overlay = [[GameOverlay alloc] initWithGraphics:game.GetGraphics()];
         overlay.frame = uiWindow.bounds;
         [uiWindow addSubview:overlay];
+        // The layer's delegate is the view it belongs to.
+        const id picture = ((__bridge CALayer*)window->layer).delegate;
+        if ([picture isKindOfClass:UIView.class]) {
+          __weak GameOverlay* weakOverlay = overlay;
+          tv = [[ExternalScreen alloc] initWithPicture:picture
+                                                window:uiWindow
+                                               changed:^(BOOL onTV) { [weakOverlay setGameOnTV:onTV]; }];
+        }
       }
       if (game.LaunchTitle()) {
         launched = true;
@@ -170,6 +181,7 @@ int main(int argc, char** argv) {
           }
         }
       }
+      [tv stop];
       [overlay disconnect];
     }
     NoteGameRunning(false);

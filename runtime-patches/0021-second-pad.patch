@@ -1,0 +1,73 @@
+--- a/src/hid/assignment.cpp
++++ b/src/hid/assignment.cpp
+@@ -28,7 +28,7 @@ void AssignOrdinals(const std::vector<Device>& previous, std::vector<Device>& se
+ 
+   auto taken = [&](u32 candidate) {
+     for (size_t j = 0; j < seen.size(); ++j) {
+-      if (!fresh[j] && !seen[j].synthetic && seen[j].ordinal == candidate) {
++      if (!fresh[j] && !seen[j].synthetic && !seen[j].touch && seen[j].ordinal == candidate) {
+         return true;
+       }
+     }
+@@ -50,7 +50,7 @@ void AssignOrdinals(const std::vector<Device>& previous, std::vector<Device>& se
+     if (!fresh[i]) {
+       continue;
+     }
+-    if (seen[i].synthetic) {
++    if (seen[i].synthetic || seen[i].touch) {
+       seen[i].ordinal = kSyntheticOrdinal;
+     } else {
+       u32 ordinal = 0;
+@@ -69,10 +69,18 @@ void AssignOrdinals(const std::vector<Device>& previous, std::vector<Device>& se
+ std::array<std::vector<DeviceKey>, kMaxUsers> AssignUsers(const std::vector<Device>& devices,
+                                                           bool shared) {
+   std::array<std::vector<DeviceKey>, kMaxUsers> users;
++  // The only pad left plays for user 0 too, or nobody could work the menus once the first pad is
++  // gone. It keeps its own user, so that nothing is swapped when the first pad comes back.
++  const bool only_pad = std::ranges::count_if(devices, [](const Device& device) {
++                          return !device.synthetic && !device.touch;
++                        }) == 1;
+   for (const Device& device : devices) {
+-    if (shared || device.synthetic) {
++    if (shared || device.synthetic || device.touch) {
+       users[0].push_back(device.key);
+     } else if (device.ordinal < kMaxUsers) {
++      if (only_pad && device.ordinal != 0) {
++        users[0].push_back(device.key);
++      }
+       users[device.ordinal].push_back(device.key);
+     }
+   }
+--- a/src/hid/input_internal.h
++++ b/src/hid/input_internal.h
+@@ -59,6 +59,7 @@ struct Device {
+   DeviceKey key;
+   rex::hid::PadDevice pad;
+   bool synthetic = false; /**< Keyboard and mouse and the idle pad take no ordinal. */
++  bool touch = false; /**< The app's touch controls: they take no ordinal and feed user 0. */
+   bool counts = true;     /**< Counts as a connected pad of its user. */
+   u16 seen_buttons = 0;   /**< The buttons down at the last read. */
+   u32 ordinal = 0;
+--- a/src/hid/input_system.cpp
++++ b/src/hid/input_system.cpp
+@@ -162,6 +162,7 @@ void InputSystem::State::RefreshDevicesLocked(std::vector<ConnectionEvent>& even
+       detail::Device device;
+       device.key = {source, pad.id};
+       device.synthetic = synthetic;
++      device.touch = !synthetic && pad.identity.serial == "touch";
+       device.counts =
+           is_idle ? false : (is_keyboard_mouse ? !keyboard_mouse->IsPassthrough() : true);
+       device.pad = std::move(pad);
+--- a/src/hid/sdl3/sdl3_input_driver.cpp
++++ b/src/hid/sdl3/sdl3_input_driver.cpp
+@@ -533,6 +533,10 @@ void SDL3InputDriver::EnumerateDevices(std::vector<PadDevice>& out) {
+     device.identity.product = device.info.product;
+     const char* serial = SDL_GetGamepadSerial(sdl);
+     device.identity.serial = serial ? serial : "";
++    // The app's touch controls. input_system.cpp gives them to user 0, whatever pads there are.
++    if (SDL_IsJoystickVirtual(SDL_GetJoystickID(SDL_GetGamepadJoystick(sdl)))) {
++      device.identity.serial = "touch";
++    }
+     out.push_back(std::move(device));
+   }
+ }

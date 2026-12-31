@@ -587,8 +587,10 @@ size_t RecordedShaders() {
 }
 
 - (void)showController {
-  const BOOL connected = GCController.controllers.count > 0;
-  _controller.text = connected ? @"เชื่อมต่อแล้ว" : @"ไม่ได้เชื่อมต่อ";
+  const NSUInteger count = GCController.controllers.count;
+  _controller.text = count > 1   ? [NSString stringWithFormat:@"เชื่อมต่อแล้ว %lu จอย", (unsigned long)count]
+                     : count == 1 ? @"เชื่อมต่อแล้ว"
+                                  : @"ไม่ได้เชื่อมต่อ";
 }
 
 - (BOOL)isWorking {
@@ -1029,7 +1031,9 @@ size_t RecordedShaders() {
 
 + (instancetype)launcher {
   for (UIScene* scene in UIApplication.sharedApplication.connectedScenes) {
-    if ([scene isKindOfClass:UIWindowScene.class]) {
+    // Not a TV's.
+    if ([scene isKindOfClass:UIWindowScene.class] &&
+        [scene.session.role isEqualToString:UIWindowSceneSessionRoleApplication]) {
       return [[Launcher alloc] initWithScene:(UIWindowScene*)scene];
     }
   }

@@ -169,6 +169,7 @@ CGPoint KeepControlInside(CGPoint center, CGSize size, CGRect area) {
   UILabel* _transparencyLabel;
   UIButton* _settingsButton;
   UIView* _settingsPanel;
+  UILabel* _onTV;
   UIPanGestureRecognizer* _layoutDrag;
   UIView* _draggedControl;
   BOOL _editingLayout;
@@ -188,6 +189,16 @@ CGPoint KeepControlInside(CGPoint center, CGSize size, CGRect area) {
     __weak GameOverlay* weakOverlay = self;
     self.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
     self.backgroundColor = UIColor.clearColor;
+
+    // In the picture's place while that is on a TV.
+    _onTV = [UILabel new];
+    _onTV.text = @"กำลังเล่นบนทีวี";
+    _onTV.textAlignment = NSTextAlignmentCenter;
+    _onTV.textColor = [UIColor colorWithWhite:0.55 alpha:1];
+    _onTV.font = [UIFont systemFontOfSize:17 weight:UIFontWeightSemibold];
+    _onTV.backgroundColor = UIColor.blackColor;
+    _onTV.hidden = YES;
+    [self addSubview:_onTV];
 
     _stats = [PerformanceHUD new];
     _stats.hidden = [NSUserDefaults.standardUserDefaults boolForKey:kHideStatsPreference];
@@ -432,6 +443,7 @@ CGPoint KeepControlInside(CGPoint center, CGSize size, CGRect area) {
 - (void)layoutSubviews {
   [super layoutSubviews];
   _controls.frame = self.bounds;
+  _onTV.frame = self.bounds;
   const CGRect safe = UIEdgeInsetsInsetRect(self.bounds, self.safeAreaInsets);
   const CGFloat top = CGRectGetMinY(safe) + 8;
   const CGFloat toolbarRight = CGRectGetMaxX(safe) - 8;
@@ -597,6 +609,14 @@ CGPoint KeepControlInside(CGPoint center, CGSize size, CGRect area) {
     [NSUserDefaults.standardUserDefaults setObject:_savedPositions forKey:kTouchLayoutPreference];
     _draggedControl = nil;
   }
+}
+
+- (void)setGameOnTV:(BOOL)onTV {
+  _onTV.hidden = !onTV;
+  // Has the renderer look at the picture's shape again.
+  NSUserDefaults* preferences = NSUserDefaults.standardUserDefaults;
+  [self setFillDisplay:![preferences objectForKey:kFillDisplayPreference] ||
+                       [preferences boolForKey:kFillDisplayPreference]];
 }
 
 - (BOOL)setFillDisplay:(BOOL)fill {

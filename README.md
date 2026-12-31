@@ -220,6 +220,10 @@ Because running holds LT, pushing the stick past its rim also presses LT in menu
 
 Tap **แก้ไข** (Edit) to drag individual controls, then **เสร็จ** (Done) to play. While editing, the **โปร่งใส** (Transparency) slider at the top fades all the controls, up to 90%. Both are saved, and **รีเซ็ต** (Reset) restores the defaults. Positions saved with the earlier generic layout are not carried over. A connected controller hides the touch controls.
 
+With two controllers the first one connected is player 1 and the second player 2. The touch controls are always player 1.
+
+On a TV, joined by AirPlay (Screen Mirroring) or a cable, the game fills the TV and the phone keeps the controls and the settings ([external_screen.mm](ios-app/external_screen.mm)). The TV shows the game once it is started, not the launcher. Not tested on a TV yet.
+
 [tests/touch_layout_test.cpp](tests/touch_layout_test.cpp) checks the default layout on a range of screen sizes and runs on any machine with a C++20 compiler; its first lines give the command.
 
 **Picture quality.** The game draws at 720p. **ความละเอียดภาพ** in Settings shows that as it is, or enlarges it to 1080p or to the screen's own resolution with a sharp bicubic filter ([sharp_upscale.metal](metal-driver/sharp_upscale.metal)), in the pass that draws to the screen anyway. MetalFX is not offered: it took about 3.5 ms of a 23 ms frame on an iPhone 14 Pro Max, against about 1 ms. **ลบรอยหยัก (FXAA)** smooths edges in the 720p picture before that. **MSAA ของเกม** keeps the multisampling the game asks for, 4x in entrances and none to 4x in matches; the console's EDRAM holds such a picture only in parts, so the game draws the scene two or four times for it. Without it the game uses its own mode for a scene drawn once, or twice where a scene has extra steps ([game_fixes.cpp](game_fixes.cpp)); turning it back on waits for the next scene. **ความเข้มของเงา** makes the shadows on the ring and on the wrestlers' bodies lighter or darker, or turns them off, which also saves drawing them; **ขอบเงา** makes their edges softer or sharper. **ผู้ชมในสนาม** draws the whole crowd, half or a quarter of it, or none. **ความคมของภาพ** sets how sharp the enlarging filter is. **ลดภาพเองเมื่อเครื่องร้อน** simplifies the picture in steps while iOS reports the phone as hot: at most 1080p at once, then, if matches still run slow, no FXAA and a quarter of the crowd, then plain 720p; it goes back a step for each minute the phone is cooler ([heat_saver.h](ios-app/heat_saver.h)). All of these change at once; settings that wait for the next start of the game are marked ↻.
@@ -329,6 +333,7 @@ The [iOS audio driver](ios-app/remoteio.mm) feeds a stereo RemoteIO device from 
 | [0017](runtime-patches/0017-stream-large-packages.patch) | Read large STFS packages in chunks when a whole-file mapping fails |
 | [0018](runtime-patches/0018-quiet-allocation-probes.patch) | Failed allocation probes logged at the debug level |
 | [0020](runtime-patches/0020-ios-input-without-waiting.patch) | Read the pads without waiting for the main thread on iOS |
+| [0021](runtime-patches/0021-second-pad.patch) | Keep the touch controls on player 1, and let the only pad left play as player 1 |
 
 The patches are shared with the other ports they were written for. 0007 to 0016 affect the Vulkan fallback driver only.
 
