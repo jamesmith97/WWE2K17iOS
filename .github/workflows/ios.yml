@@ -67,7 +67,7 @@ jobs:
         id: translate
         env:
           GH_TOKEN: ${{ secrets.RELEASE_TOKEN }}
-          CODE: translated-${{ env.REXGLUE_VERSION }}-${{ hashFiles('wwe2k17_manifest.toml', 'templates/**') }}.tar.xz
+          CODE: translated-${{ env.REXGLUE_VERSION }}-${{ hashFiles('wwe2k17_manifest.toml', 'templates/**', 'tools/keep_shared_registers.py') }}.tar.xz
         run: |
           if [ -z "$GH_TOKEN" ]; then
             echo "::notice::No RELEASE_TOKEN secret, so no app is built."
@@ -88,6 +88,7 @@ jobs:
             chmod +x "$RUNNER_TEMP/sdk/linux-amd64/bin/rexglue"
             (cd local && "$RUNNER_TEMP/sdk/linux-amd64/bin/rexglue" codegen wwe2k17_manifest.toml) > "$RUNNER_TEMP/codegen.log" 2>&1 \
               || { echo "::error::Translating the game failed"; exit 1; }
+            python3 tools/keep_shared_registers.py local/generated/default
             tar -C local -c generated | xz -T0 -3 > "$RUNNER_TEMP/$CODE"
             gh release upload game-input "$RUNNER_TEMP/$CODE" -R "$RELEASE_REPO" --clobber
           fi
@@ -263,7 +264,7 @@ jobs:
           quietly cmake -S ios-app -B local/build-ios -G Ninja \
             -DCMAKE_SYSTEM_NAME=iOS -DCMAKE_OSX_SYSROOT=iphoneos \
             -DCMAKE_OSX_ARCHITECTURES=arm64 -DCMAKE_OSX_DEPLOYMENT_TARGET=18.0 \
-            -DCMAKE_BUILD_TYPE=Release -DREXGLUE_RECOMP_OPTIMIZATION=O1 \
+            -DCMAKE_BUILD_TYPE=Release -DREXGLUE_RECOMP_OPTIMIZATION=O2 \
             -DREXGLUE_SDK="$REXGLUE_SDK" -DREXGLUE_IOS_SOURCE="$PWD/local/rexglue-source" \
             -DWWE2K17_METAL_DRIVER="$PWD/local/xenios-gpu/ios/librexgpu-xenos-metal.dylib"
           quietly cmake --build local/build-ios

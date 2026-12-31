@@ -100,6 +100,7 @@ All commands run from the repository root. Everything generated lands in `local/
 rexglue_sdk='/path/to/extracted/rexglue-sdk'
 python3 stage.py '/path/to/WWE 2K17.iso'
 cd local && "$rexglue_sdk/bin/rexglue" codegen wwe2k17_manifest.toml && cd ..
+python3 tools/keep_shared_registers.py local/generated/default
 ```
 
 `stage.py` verifies the disc revision and the executable's hash, then stages it. It also takes a `default.xex` already extracted from the disc. Code generation writes 594 C++ files in about 11 seconds.
@@ -149,7 +150,7 @@ The result is `local/xenios-gpu/ios/librexgpu-xenos-metal.dylib`.
 cmake -S ios-app -B local/build-ios -G Ninja \
   -DCMAKE_SYSTEM_NAME=iOS -DCMAKE_OSX_SYSROOT=iphoneos \
   -DCMAKE_OSX_ARCHITECTURES=arm64 -DCMAKE_OSX_DEPLOYMENT_TARGET=18.0 \
-  -DCMAKE_BUILD_TYPE=Release -DREXGLUE_RECOMP_OPTIMIZATION=O1 \
+  -DCMAKE_BUILD_TYPE=Release -DREXGLUE_RECOMP_OPTIMIZATION=O2 \
   -DREXGLUE_SDK="$rexglue_sdk" -DREXGLUE_IOS_SOURCE="$PWD/local/rexglue-source" \
   -DWWE2K17_METAL_DRIVER="$PWD/local/xenios-gpu/ios/librexgpu-xenos-metal.dylib"
 cmake --build local/build-ios --parallel 8
@@ -173,7 +174,7 @@ The IPA is signed ad hoc and has to be signed again by the tool that installs it
 
 ```sh
 cmake -S local -B local/build-mac -G Ninja -DCMAKE_BUILD_TYPE=Release \
-  -DCMAKE_OSX_ARCHITECTURES=arm64 -DREXGLUE_RECOMP_OPTIMIZATION=O1 \
+  -DCMAKE_OSX_ARCHITECTURES=arm64 -DREXGLUE_RECOMP_OPTIMIZATION=O2 \
   -Drexglue_DIR="$rexglue_sdk/lib/cmake/rexglue"
 cmake --build local/build-mac --parallel 10
 local/build-mac/wwe2k17 --app.root="$PWD/local/mac-run" \
