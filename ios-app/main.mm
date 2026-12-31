@@ -23,6 +23,7 @@
 #include "launcher.h"
 #include "app_log.h"
 #include "metal_functions.h"
+#include "external_screen.h"
 #include "mods.h"
 #include "reports.h"
 
