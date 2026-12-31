@@ -464,6 +464,13 @@ void ApplyPictureQuality() {
 }
 
 void SavePowerWhenHot(double fps) {
+  // Also true while the screen is mirrored to a TV.
+  static bool recording = false;
+  if (const bool now = UIScreen.mainScreen.isCaptured; now != recording) {
+    recording = now;
+    REXLOG_INFO("Screen recording or mirroring: {}", now ? "on" : "off");
+    g_heat_saver.SetRecording(now);
+  }
   if (!UsesMetalDriver() ||
       [NSUserDefaults.standardUserDefaults boolForKey:kKeepPictureWhenHotPreference]) {
     return;

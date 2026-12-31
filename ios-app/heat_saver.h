@@ -46,6 +46,21 @@ class HeatSaver {
     return saving_;
   }
 
+  // Recording the screen slows the game down for as long as it lasts, whatever the picture. What was
+  // given up meanwhile comes back when it ends.
+  void SetRecording(bool recording) {
+    if (recording == recording_) {
+      return;
+    }
+    recording_ = recording;
+    if (recording) {
+      before_recording_ = saving_;
+    } else {
+      saving_ = std::min(saving_, before_recording_);
+    }
+    slow_ = 0.0;
+  }
+
   void Reset() { *this = {}; }
 
  private:
@@ -57,4 +72,6 @@ class HeatSaver {
   double last_ = 0.0;
   double cool_ = 0.0;
   double slow_ = 0.0;
+  bool recording_ = false;
+  int before_recording_ = 0;
 };

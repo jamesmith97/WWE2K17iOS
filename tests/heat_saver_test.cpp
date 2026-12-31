@@ -34,6 +34,11 @@ int main() {
   check(run(30, 1, true, 60), 3, "cool for a short time");
   check(run(35, 1, true, 60), 2, "cool for a minute");
   check(run(200, 0, true, 60), 0, "cool for long");
+  check(run(1, 2, true, 60), 1, "hot again");
+  saver.SetRecording(true);
+  check(run(20, 2, true, 30), 3, "slow while recording");
+  saver.SetRecording(false);
+  check(run(10, 2, true, 60), 1, "back after recording");
   if (failures == 0) {
     std::puts("heat_saver_test passed");
   }
