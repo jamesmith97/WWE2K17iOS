@@ -7,6 +7,7 @@
 
 #include "body_status.h"
 #include "hair_swing.h"
+#include "roster_slots.h"
 
 #include <sched.h>
 #include <time.h>
@@ -819,6 +820,26 @@ REX_EXTERN(__imp__sub_822D0E70);
 REX_HOOK_RAW(sub_822D0E70) {
   __imp__sub_822D0E70(ctx, base);
   ReadBodyStatus(ctx, base);
+}
+
+// Puts a save's table of wrestlers (r3) in place of the one from the game's files. The save's details
+// of the wrestlers follow as a second block, which the callers that load a save copy right after. They
+// pass the save as it lies in its file, behind a header of 32 bytes that starts with the sizes of both.
+REX_EXTERN(__imp__sub_827326A8);
+REX_HOOK_RAW(sub_827326A8) {
+  constexpr uint32_t kTable = 0x83573D98;    // pointer to the table in use
+  constexpr uint32_t kDetails = 0x83573DD4;  // the details in use
+  constexpr uint32_t kTableBytes = 1270936;
+  constexpr uint32_t kDetailsBytes = 762784;
+  const uint32_t save = ctx.r3.u32;
+  const uint32_t table = LoadWord(base, kTable);
+  if (table != 0 && LoadWord(base, save - 32) == kTableBytes &&
+      LoadWord(base, save - 28) == kDetailsBytes) {
+    const uint32_t changed =
+        roster::Keep(base + table, base + kDetails, base + save, base + save + kTableBytes + 4);
+    REXLOG_INFO("Roster: a save was loaded, {} slots taken from the game's files", changed);
+  }
+  __imp__sub_827326A8(ctx, base);
 }
 
 // The XDK Direct3D library waits for the GPU (ring buffer space, fences) in loops that call

@@ -234,6 +234,8 @@ On a TV, joined by AirPlay (Screen Mirroring) or a cable, the game fills the TV 
 
 **Hair.** Strands of hair swing by values in each wrestler's file: drag, gravity, and a pull that straightens a strand, for a few speeds of the wrestler. **การพลิ้วของเส้นผม** in Settings makes gravity and the pull weaker together ([hair_swing.h](hair_swing.h)), so hair keeps its style at rest but follows the head later and settles more slowly. It covers whatever hangs from the head, so beards and masks too, but not clothes, and changes at once. In a simulation of the game's steps with the values of all wrestlers, hair took about 2 (**นุ่ม**, the default) and 3.5 (**นุ่มมาก**) times as long to come to rest.
 
+**Added wrestlers.** The game reads its list of wrestlers from `chEtc.pac` at start, and then a save puts its own copy of the whole list in place. So a wrestler that a mod adds in an unused slot showed up only in a new game. Before a save's copy goes in, the slots that hold another wrestler than the game's files take the files' record ([roster_slots.h](roster_slots.h)). Without such a mod nothing changes.
+
 **Body damage.** During a match a small figure for each wrestler in the upper corners of the screen ([body_status_view.mm](ios-app/body_status_view.mm)) shows how hurt the head, body, arms and legs are: blue above 64% of the health, yellow down to 30%, orange below that, and red with none left. A part blinks white three times when it is hit. The game keeps one value for both arms and one for both legs. **แสดงรูปความเจ็บของนักมวยปล้ำ** in Settings turns it off.
 
 **Fit and Fill.** The switch keeps the original aspect ratio (**พอดี**) or stretches the image to the full display (**เต็มจอ**), which is where it starts.
