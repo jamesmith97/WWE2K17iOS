@@ -1,7 +1,11 @@
 // ReXGlue graphics driver that runs the XeniOS Metal renderer. The renderer is built from its own
 // sources against the stand-in emulator headers in shim/, and this file is the host behind them.
 
+#include <dlfcn.h>
 #include <mach/mach.h>
+#include <sys/resource.h>
+#include <time.h>
+#include <unistd.h>
 #include <algorithm>
 #include <unordered_map>
 #include <string>
@@ -54,7 +58,15 @@
 #include "xenia/ui/presenter.h"
 #include "xenia/ui/ui_drawer.h"
 
+#include "fxaa.h"
+#include "sharp_upscale.h"
 #include "imgui_overlay.h"
+#include "pass_timing.h"
+#include "known_pipelines.h"
+#include "made_pipelines.h"
+#include "memory_use.h"
+#include "stall_trace.h"
+#include "texture_mods.h"
 #if TARGET_OS_IPHONE
 #include "xenia/ui/ios/game/surface_ios.h"
 #else
@@ -63,6 +75,7 @@
 #include "xenia/ui/window.h"
 #include "xenia/ui/windowed_app_context.h"
 
+DECLARE_bool(metal_presenter_use_metalfx);
 DEFINE_bool(metal_prebuild_stored_pipelines, false,
             "Rebuild every stored shader and pipeline on the compile threads before the guest's "
             "first draw, then use async_shader_compilation as set for the rest of the session",
@@ -84,6 +97,9 @@ bool g_async_after_prebuild = true;
 // Whether the guest picture is stretched over the whole view instead of letterboxed inside it.
 std::atomic<bool> g_fill_display{false};
 
+// Lines of the drawable, which the layer stretches over the view.
+std::atomic<uint32_t> g_output_height{720};
+
 #if TARGET_OS_IPHONE
 constexpr double kGuestAspect = 16.0 / 9.0;
 
@@ -94,9 +110,15 @@ CGFloat DrawableAspectRatio(id, SEL) {
   return g_fill_display.load(std::memory_order_relaxed) ? CGFloat(kGuestAspect) : CGFloat(0);
 }
 
-void AnswerDrawableAspectRatio(UIView* view) {
+CGFloat DrawableHeight(id, SEL) {
+  return CGFloat(g_output_height.load(std::memory_order_relaxed));
+}
+
+void AnswerDrawableShape(UIView* view) {
   class_addMethod([view class], NSSelectorFromString(@"xeniaDrawableAspectRatio"),
                   reinterpret_cast<IMP>(&DrawableAspectRatio), "d@:");
+  class_addMethod([view class], NSSelectorFromString(@"xeniaDrawableHeight"),
+                  reinterpret_cast<IMP>(&DrawableHeight), "d@:");
 }
 
 using HostView = UIView;
@@ -350,6 +372,56 @@ void ReportThreadTime(double seconds) {
   REXGPU_INFO("Metal: thread time {}", text);
 }
 
+// What the process had done by some moment. The difference across a long frame tells what held it up.
+struct Work {
+  uint64_t command_thread_ns = 0;
+  uint64_t process_ns = 0;
+  uint64_t gpu_ns = 0;
+  uint64_t gpu_wait_ticks = 0;
+  uint64_t compiled = 0;
+  uint64_t read_bytes = 0;
+  uint64_t written_bytes = 0;
+  uint64_t page_ins = 0;
+  texture_mods::Loads mods;
+};
+
+Work WorkSoFar() {
+  Work work;
+  work.command_thread_ns = clock_gettime_nsec_np(CLOCK_THREAD_CPUTIME_ID);
+  work.process_ns = clock_gettime_nsec_np(CLOCK_PROCESS_CPUTIME_ID);
+  work.gpu_ns = xe::gpu::metal::gpu_timing.busy_ns.load(std::memory_order_relaxed);
+  work.gpu_wait_ticks = xe::gpu::metal::gpu_timing.wait_ticks.load(std::memory_order_relaxed);
+  work.compiled = xe::gpu::metal::compile_activity.finished.load(std::memory_order_relaxed);
+  work.mods = texture_mods::Counted();
+  // The iOS SDK has the structure but not the function's declaration.
+  using ResourceUsage = int (*)(int, int, rusage_info_t*);
+  static const auto resource_usage =
+      reinterpret_cast<ResourceUsage>(dlsym(RTLD_DEFAULT, "proc_pid_rusage"));
+  rusage_info_v2 usage{};
+  if (resource_usage &&
+      resource_usage(getpid(), RUSAGE_INFO_V2, reinterpret_cast<rusage_info_t*>(&usage)) == 0) {
+    work.read_bytes = usage.ri_diskio_bytesread;
+    work.written_bytes = usage.ri_diskio_byteswritten;
+    work.page_ins = usage.ri_pageins;
+  }
+  return work;
+}
+
+void ReportLongFrame(double frame_ms, const Work& before, const Work& after) {
+  const auto ms = [](uint64_t from, uint64_t to) { return double(to - from) * 1e-6; };
+  const double waited_ms = double(after.gpu_wait_ticks - before.gpu_wait_ticks) * 1000.0 /
+                           double(xe::Clock::QueryHostTickFrequency());
+  REXGPU_INFO("Metal: a frame took {:.0f} ms: command thread {:.0f} ms busy, {:.0f} ms waiting on "
+              "the GPU; all threads {:.0f} ms; GPU {:.0f} ms; {} compiles; read {} KB, wrote {} KB, "
+              "{} page-ins; mods read {} pictures, {} MB, {} waiting",
+              frame_ms, ms(before.command_thread_ns, after.command_thread_ns), waited_ms,
+              ms(before.process_ns, after.process_ns), ms(before.gpu_ns, after.gpu_ns),
+              after.compiled - before.compiled, (after.read_bytes - before.read_bytes) >> 10,
+              (after.written_bytes - before.written_bytes) >> 10, after.page_ins - before.page_ins,
+              after.mods.pictures - before.mods.pictures,
+              (after.mods.bytes - before.mods.bytes) >> 20, after.mods.waiting);
+}
+
 void OnGuestOutputRefreshed() {
   // Only the renderer's command thread comes here.
   // Every report says where the period's time went, so that a drop can be told apart: a few long
@@ -370,7 +442,18 @@ void OnGuestOutputRefreshed() {
   if (frame_ms > 50.0) {
     ++late_frames;
   }
-  if (++frames == kReportFrames) {
+  static Work last_work;
+  static uint32_t long_frames = 0;
+  const Work work = WorkSoFar();
+  // A few of each report period: loading screens have many.
+  if (frame_ms > 60.0 && ++long_frames <= 8) {
+    ReportLongFrame(frame_ms, last_work, work);
+  }
+  last_work = work;
+  const bool report = ++frames == kReportFrames;
+  pass_timing::OnFrame(report);
+  stall_trace::OnFrame();
+  if (report) {
     const double seconds = std::chrono::duration<double>(now - period_start).count();
     const uint64_t busy_ns = xe::gpu::metal::gpu_timing.busy_ns.load(std::memory_order_relaxed);
     const uint64_t wait_ticks =
@@ -386,6 +469,7 @@ void OnGuestOutputRefreshed() {
                 double(busy_ns - last_busy_ns) * 1e-9 * scale, wait_seconds * scale,
                 compiled - last_compiled, int(NSProcessInfo.processInfo.thermalState));
     ReportThreadTime(seconds);
+    memory_use::Report();
     // Shaders saved by earlier runs are rebuilt in the background after launch; until that is
     // done, a draw can still wait on one of them.
     const auto stored = xe::gpu::metal::SampleCompileActivity();
@@ -394,6 +478,7 @@ void OnGuestOutputRefreshed() {
                 stored.storage_loading ? " (still loading)" : "", stored.queued - stored.finished);
     frames = 0;
     late_frames = 0;
+    long_frames = 0;
     longest_ms = 0.0;
     period_start = now;
     last_busy_ns = busy_ns;
@@ -429,13 +514,15 @@ void ApplyRendererOptions() {
   REXGPU_INFO("Metal: renderer options {}", text);
 }
 
+// Not the caches folder: iOS empties that when it wants the space, and what was recorded is worth
+// keeping. The app finds the same folder in shader_store_seed.h.
 std::filesystem::path ShaderStorageRoot() {
-  NSArray<NSString*>* caches =
-      NSSearchPathForDirectoriesInDomains(NSCachesDirectory, NSUserDomainMask, YES);
-  if (caches.count == 0) {
+  NSArray<NSString*>* folders =
+      NSSearchPathForDirectoriesInDomains(NSApplicationSupportDirectory, NSUserDomainMask, YES);
+  if (folders.count == 0) {
     return {};
   }
-  return std::filesystem::path([caches[0] fileSystemRepresentation]) / "rexgpu-xenos-metal";
+  return std::filesystem::path([folders[0] fileSystemRepresentation]) / "rexgpu-xenos-metal";
 }
 
 class MetalDriver final : public rex::gpu::IXenosGraphicsDriver {
@@ -452,12 +539,33 @@ class MetalDriver final : public rex::gpu::IXenosGraphicsDriver {
     }
   }
 
+  // Records the next frame, all that is needed to draw it again, into files in the folder.
+  bool CaptureFrame(const std::filesystem::path& folder) {
+    if (!graphics_system_) {
+      return false;
+    }
+    xe::gpu::CommandProcessor* processor = graphics_system_->command_processor();
+    processor->CallInThread([processor, folder] { processor->RequestFrameTrace(folder); });
+    return true;
+  }
+
+  // UI thread. How the presenter enlarges the picture when the output is larger.
+  void SetOutput(uint32_t height, uint32_t upscaler) {
+    g_output_height.store(height, std::memory_order_relaxed);
+    SetSharpUpscale(upscaler == 1);
+    cvars::metal_presenter_use_metalfx = upscaler == 2;
+    if (window_) {
+      window_->RefreshSurfaceSize();
+    }
+  }
+
   rex::Result<void> Initialize(rex::IDriverContext& context) override {
     context_ = &context;
     current_ = this;
     static std::once_flag logging_once;
     std::call_once(logging_once, [] {
       xe::InitializeLogging("rexgpu-xenos-metal");
+      made_pipelines::SetFolder(ShaderStorageRoot().string(), made_pipelines::kKnown);
       ApplyRendererOptions();
     });
     return {};
@@ -482,7 +590,7 @@ class MetalDriver final : public rex::gpu::IXenosGraphicsDriver {
                       "The Metal driver needs a UIKit window with a Metal view");
     }
     view_ = (UIView*)layer.delegate;
-    AnswerDrawableAspectRatio(view_);
+    AnswerDrawableShape(view_);
 #else
     if (window.type != rex::NativeWindow::Type::kCocoa || !window.window) {
       return rex::Err(rex::ErrorCategory::kRuntime, "The Metal driver needs a Cocoa window");
@@ -601,13 +709,18 @@ class MetalDriver final : public rex::gpu::IXenosGraphicsDriver {
     if (!window_) {
       return false;
     }
-    app_context_->Pump();
+    // The host's thread has no autorelease pool, here or in EndPresent().
+    @autoreleasepool {
+      app_context_->Pump();
+    }
     return true;
   }
   void EndPresent() override {
     if (window_) {
       // The draw data lives only until the host's next overlay frame, so it is drawn now.
-      window_->Paint(overlay_drawer_.HasDrawData());
+      @autoreleasepool {
+        window_->Paint(overlay_drawer_.HasDrawData());
+      }
     }
     overlay_drawer_.SetDrawData(nullptr);
   }
@@ -715,6 +828,44 @@ extern "C" __attribute__((visibility("default"))) bool RexMetalSetFillDisplay(bo
   }
   driver->SetFillDisplay(fill);
   return true;
+}
+
+// Lines of the picture sent to the screen, and what makes them from the game's own: 0 the screen's
+// plain filter, 1 the sharp one, 2 MetalFX.
+// UI thread only. False when no Metal driver is running.
+extern "C" __attribute__((visibility("default"))) bool RexMetalSetOutput(uint32_t height,
+                                                                         uint32_t upscaler) {
+  hosted::metal::MetalDriver* driver = hosted::metal::MetalDriver::Current();
+  if (!driver) {
+    return false;
+  }
+  driver->SetOutput(height, upscaler);
+  return true;
+}
+
+// How sharp the sharp filter is, 0 (soft) to 3. Any thread.
+extern "C" __attribute__((visibility("default"))) void RexMetalSetSharpness(uint32_t level) {
+  SetSharpness(level);
+}
+
+// The picture's tone, each from -1 to 1, 0 for the game's own. UI thread.
+extern "C" __attribute__((visibility("default"))) void RexMetalSetTone(float brightness,
+                                                                       float contrast,
+                                                                       float saturation,
+                                                                       float warmth) {
+  SetTone(brightness, contrast, saturation, warmth);
+}
+
+// Records one frame into the folder: a trace (.xtr) and the finished picture (.png). UI thread only.
+// False when no title is running.
+extern "C" __attribute__((visibility("default"))) bool RexMetalCaptureFrame(const char* folder) {
+  hosted::metal::MetalDriver* driver = hosted::metal::MetalDriver::Current();
+  return driver && driver->CaptureFrame(folder);
+}
+
+// Smooths the picture's edges with FXAA. Any thread.
+extern "C" __attribute__((visibility("default"))) void RexMetalSetFxaa(bool enabled) {
+  SetFxaa(enabled);
 }
 
 REX_DECLARE_MODULE(hosted::metal::MetalXenosProvider)

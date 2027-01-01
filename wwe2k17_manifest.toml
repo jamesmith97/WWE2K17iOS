@@ -12,3 +12,70 @@ out_directory_path = "generated/default"
 # (std r13,152(r3) / ld r13,152(r7)) before the first run; longjmp sits before setjmp.
 setjmp_address = 0x831B8040
 longjmp_address = 0x831B7D20
+
+# Keep registers in C++ variables instead of the register file in memory, so that the compiler can
+# hold them in the processor: about a fifth fewer instructions than without. tools/
+# keep_shared_registers.py must run after the translation. non_argument_as_local stays off: some
+# functions here take or return values in r11, r12, f0 or v32-v63, and would lose them.
+xer_as_local = true
+reserved_as_local = true
+cr_as_local = true
+non_volatile_as_local = true
+forward_stack_stores = true
+
+# Written in assembly or compiled together: they pass values in registers that others keep.
+[entrypoint.functions]
+0x82C14E90 = { share_registers = true }
+0x82C15378 = { share_registers = true }
+0x82C16B40 = { share_registers = true }
+0x82C16F90 = { share_registers = true }
+0x82C17300 = { share_registers = true }
+0x82C17708 = { share_registers = true }
+0x82C46418 = { share_registers = true }
+0x82C4C100 = { share_registers = true }
+0x82C4F370 = { share_registers = true }
+0x82C4F7F8 = { share_registers = true }
+0x82C7C1D8 = { share_registers = true }
+0x82C86380 = { share_registers = true }
+0x82CC6768 = { share_registers = true }
+0x82CC6DA0 = { share_registers = true }
+0x82CC8290 = { share_registers = true }
+0x82CC8C20 = { share_registers = true }
+0x82CC8C30 = { share_registers = true }
+0x82CC8EE0 = { share_registers = true }
+0x82CC8EF0 = { share_registers = true }
+0x82CC8F10 = { share_registers = true }
+0x82CC8F20 = { share_registers = true }
+0x832285E0 = { share_registers = true }
+0x83229398 = { share_registers = true }
+0x83229710 = { share_registers = true }
+0x8322BD20 = { share_registers = true }
+0x8322C880 = { share_registers = true }
+0x8322EF40 = { share_registers = true }
+0x8322F2B8 = { share_registers = true }
+0x8322F3D8 = { share_registers = true }
+0x8322F4F0 = { share_registers = true }
+0x8322F660 = { share_registers = true }
+0x8322F7A0 = { share_registers = true }
+0x8322F948 = { share_registers = true }
+0x8322FD38 = { share_registers = true }
+0x83249090 = { share_registers = true }
+0x8324A078 = { share_registers = true }
+0x8324A6C8 = { share_registers = true }
+0x8324AC20 = { share_registers = true }
+0x8324B190 = { share_registers = true }
+0x8324B538 = { share_registers = true }
+0x8324B7F8 = { share_registers = true }
+0x8324BA60 = { share_registers = true }
+0x8324CB88 = { share_registers = true }
+0x8325D3C8 = { share_registers = true }
+0x8325D518 = { share_registers = true }
+0x8325D778 = { share_registers = true }
+0x8325D8D0 = { share_registers = true }
+0x8325DB48 = { share_registers = true }
+0x8325DCB0 = { share_registers = true }
+0x8325DF68 = { share_registers = true }
+0x8325E360 = { share_registers = true }
+0x83274DB0 = { share_registers = true }
+0x83275858 = { share_registers = true }
+0x83276090 = { share_registers = true }

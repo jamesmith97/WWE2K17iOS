@@ -5,7 +5,9 @@ import os, shlex, subprocess, sys
 from concurrent.futures import ThreadPoolExecutor
 build, shim, out = sys.argv[1:4]
 os.makedirs(out, exist_ok=True)
-SKIP = ("trace_", "shader_compiler_main", "spirv_to_dxil", "metal_trace_dump")
+SKIP = ("trace_dump", "trace_player", "trace_reader", "trace_viewer", "shader_compiler_main", "spirv_to_dxil", "metal_trace_dump")
+# Lets the app record a frame (RexMetalCaptureFrame). It changes classes, so flags.py has it too.
+FRAME_TRACES = "-DXE_OPTION_GPU_TRACE=1"
 jobs = []
 for target in ("xenia-gpu", "xenia-gpu-metal"):
     text = subprocess.run(["ninja", "-C", build, "-t", "commands", target], capture_output=True, text=True).stdout
@@ -25,7 +27,7 @@ for target in ("xenia-gpu", "xenia-gpu-metal"):
             if a in ("-MT", "-MF", "-o"): skip = 1; continue
             if a in ("-MD", "-c", "-g") or a.startswith("-flto"): continue
             cleaned.append(a)
-        jobs.append((source, obj, [args[0], "-I" + shim, *cleaned, "-c", source, "-o", obj]))
+        jobs.append((source, obj, [args[0], "-I" + shim, *cleaned, FRAME_TRACES, "-c", source, "-o", obj]))
 def run(job):
     source, obj, cmd = job
     if os.path.exists(obj) and os.path.getmtime(obj) > max(os.path.getmtime(source), newest_shim):

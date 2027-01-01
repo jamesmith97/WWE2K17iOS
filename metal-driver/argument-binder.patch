@@ -1,0 +1,23 @@
+--- a/src/xenia/gpu/metal/metal_argument_binder.cc
++++ b/src/xenia/gpu/metal/metal_argument_binder.cc
+@@ -75,15 +75,18 @@
+   for (const SpirvShader::TextureBinding& binding :
+        shader->GetTextureBindingsAfterTranslation()) {
+     MTL::Texture* texture = texture_cache->GetTextureForBinding(
++        // The shaders declare plain cubes. A view for arrays of cubes reads
++        // wrong texels, so all light from around was the same (XeniOS
++        // 1af7fe9e1).
+         binding.fetch_constant, binding.dimension, binding.is_signed != 0,
+-        /*cube_as_array=*/true);
++        /*cube_as_array=*/false);
+     if (!texture) {
+       switch (binding.dimension) {
+         case xenos::FetchOpDimension::k3DOrStacked:
+           texture = texture_cache->GetNullTexture3D();
+           break;
+         case xenos::FetchOpDimension::kCube:
+-          texture = texture_cache->GetNullTextureCube(/*as_array=*/true);
++          texture = texture_cache->GetNullTextureCube(/*as_array=*/false);
+           break;
+         default:
+           texture = texture_cache->GetNullTexture2D();

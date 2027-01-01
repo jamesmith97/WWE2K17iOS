@@ -3,7 +3,11 @@
 <plist version="1.0">
 <dict>
     <key>CFBundleDevelopmentRegion</key>
-    <string>en</string>
+    <string>th</string>
+    <key>CFBundleLocalizations</key>
+    <array>
+        <string>th</string>
+    </array>
     <key>CFBundleDisplayName</key>
     <string>WWE 2K17</string>
     <key>CFBundleName</key>
@@ -19,6 +23,12 @@ ${wwe2k17_icon_info}
     <string>0.1.0</string>
     <key>CFBundleVersion</key>
     <string>3</string>
+    <key>LSApplicationCategoryType</key>
+    <string>public.app-category.sports-games</string>
+    <key>LSSupportsGameMode</key>
+    <true/>
+    <key>GCSupportsGameMode</key>
+    <true/>
     <key>LSRequiresIPhoneOS</key>
     <true/>
     <key>MinimumOSVersion</key>
@@ -28,10 +38,14 @@ ${wwe2k17_icon_info}
         <integer>1</integer>
         <integer>2</integer>
     </array>
+    <key>CADisableMinimumFrameDurationOnPhone</key>
+    <true/>
     <key>UIFileSharingEnabled</key>
     <true/>
     <key>LSSupportsOpeningDocumentsInPlace</key>
     <true/>
+    <key>NSPhotoLibraryAddUsageDescription</key>
+    <string>เพื่อบันทึกรูป QR ลงอัลบั้ม</string>
     <key>UILaunchScreen</key>
     <dict/>
     <key>UISupportedInterfaceOrientations</key>

@@ -5,7 +5,8 @@
 #include <atomic>
 
 // The runtime's GPU code looks this flag up by name and stops submitting while it is set. iOS
-// rejects GPU work from an app that is not in the foreground, and the Vulkan device is lost.
+// rejects GPU work from an app that is not in the foreground, and the Vulkan device is lost. The
+// Metal driver looks it up too (metal-driver/host_pause.h).
 extern "C" __attribute__((used, visibility("default"))) std::atomic<int> rex_host_gpu_paused{0};
 
 __attribute__((constructor)) static void ObserveAppActivity() {

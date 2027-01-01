@@ -24,6 +24,7 @@ constexpr u32 kChannels = 2;
 constexpr u32 kRingFrames = 8192;
 constexpr u32 kTargetFrames = 1536;
 constexpr AudioUnitElement kOutputBus = 0;
+constexpr u32 kSilentChecks = 100;
 using Clock = std::chrono::steady_clock;
 constexpr auto kPeriod = std::chrono::nanoseconds(1'000'000'000LL * kAudioChannelSamples /
                                                   kAudioSampleRate);
@@ -87,6 +88,7 @@ class RemoteIODriver final : public IAudioDriver {
     }
 
     underruns_ = 0;
+    silent_checks_ = 0;
     largest_request_ = 0;
     reader_ = 0;
     writer_ = 0;
@@ -162,9 +164,21 @@ class RemoteIODriver final : public IAudioDriver {
   bool IsDeviceLost() const override {
     UInt32 running = false;
     UInt32 size = sizeof(running);
-    return unit_ && (AudioUnitGetProperty(unit_, kAudioOutputUnitProperty_IsRunning,
-                                         kAudioUnitScope_Global, 0, &running, &size) != noErr ||
-                     !running);
+    if (!unit_) {
+      return false;
+    }
+    if (AudioUnitGetProperty(unit_, kAudioOutputUnitProperty_IsRunning, kAudioUnitScope_Global, 0,
+                             &running, &size) != noErr ||
+        !running) {
+      return true;
+    }
+    // After the app was suspended a unit can call itself running and never ask for sound again,
+    // which stops the game's audio clock and with it the game. The runtime asks every 20 ms;
+    // counting its calls leaves out the time suspended.
+    const u32 callbacks = callbacks_.load(std::memory_order_relaxed);
+    silent_checks_ = callbacks == seen_callbacks_ ? silent_checks_ + 1 : 0;
+    seen_callbacks_ = callbacks;
+    return silent_checks_ >= kSilentChecks;
   }
 
  private:
@@ -195,6 +209,7 @@ class RemoteIODriver final : public IAudioDriver {
   static OSStatus Render(void* user, AudioUnitRenderActionFlags*, const AudioTimeStamp*,
                          UInt32, UInt32 requested, AudioBufferList* data) {
     auto& self = *static_cast<RemoteIODriver*>(user);
+    self.callbacks_.fetch_add(1, std::memory_order_relaxed);
     if (!data || data->mNumberBuffers != 1 || !data->mBuffers[0].mData) {
       return kAudio_ParamError;
     }
@@ -229,6 +244,10 @@ class RemoteIODriver final : public IAudioDriver {
   std::atomic<u64> reader_{0};
   std::atomic<u32> underruns_{0};
   std::atomic<u32> largest_request_{0};
+  std::atomic<u32> callbacks_{0};
+  // The runtime's audio thread only.
+  mutable u32 seen_callbacks_ = 0;
+  mutable u32 silent_checks_ = 0;
   std::jthread mixer_;
 };
 

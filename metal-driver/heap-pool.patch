@@ -1,0 +1,58 @@
+--- a/src/xenia/gpu/metal/metal_heap_pool.cc
++++ b/src/xenia/gpu/metal/metal_heap_pool.cc
+@@ -10,7 +10,9 @@
+ #include "xenia/gpu/metal/metal_heap_pool.h"
+ 
+ #include <algorithm>
++#include <chrono>
+ 
++#include "memory_use.h"
+ #include "xenia/base/logging.h"
+ #include "xenia/base/math.h"
+ 
+@@ -70,6 +72,36 @@
+     return nullptr;
+   }
+ 
++  // Heaps left empty go back to the system, or the pool only ever grows. One
++  // that was empty a moment ago already is unlikely to be wanted again soon.
++  static std::vector<MTL::Heap*> empty_before;
++  static std::chrono::steady_clock::time_point last_look;
++  const auto now = std::chrono::steady_clock::now();
++  if (now - last_look > std::chrono::seconds(2)) {
++    last_look = now;
++    std::vector<MTL::Heap*> empty;
++    size_t used = 0;
++    std::erase_if(heaps_, [&](HeapEntry& entry) {
++      const size_t entry_used = size_t(entry.heap->usedSize());
++      used += entry_used;
++      if (entry_used) {
++        return false;
++      }
++      if (std::find(empty_before.begin(), empty_before.end(), entry.heap) ==
++          empty_before.end()) {
++        empty.push_back(entry.heap);
++        return false;
++      }
++      total_heap_bytes_ -= entry.size;
++      entry.heap->release();
++      return true;
++    });
++    empty_before.swap(empty);
++    memory_use::texture_heaps.store(total_heap_bytes_,
++                                    std::memory_order_relaxed);
++    memory_use::textures_in_heaps.store(used, std::memory_order_relaxed);
++  }
++
+   MTL::Heap* heap =
+       GetHeapForSize(size_t(size_align.size), size_t(size_align.align));
+   if (!heap) {
+@@ -91,7 +123,7 @@
+   }
+ 
+   size_t heap_size = std::max(size, min_heap_size_);
+-  heap_size = xe::next_pow2(heap_size);
++  heap_size = xe::round_up(heap_size, size_t(1) << 20);
+   heap_size = xe::round_up(heap_size, alignment);
+   if (max_heap_bytes_ && heap_size > max_heap_bytes_) {
+     return nullptr;

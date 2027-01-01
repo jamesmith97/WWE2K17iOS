@@ -1,0 +1,67 @@
+--- a/src/xenia/gpu/metal/metal_command_processor.cc
++++ b/src/xenia/gpu/metal/metal_command_processor.cc
+@@ -34,6 +34,9 @@
+ #include "third_party/metal-cpp/Foundation/NSURL.hpp"
+ #include "third_party/metal-cpp/Metal/MTLEvent.hpp"
+ 
++#include "draw_rows.h"
++#include "host_pause.h"
++#include "pass_timing.h"
+ #include "spirv2air.h"
+ 
+ #include "third_party/fmt/include/fmt/format.h"
+@@ -1296,7 +1299,10 @@
+   }
+   if (!completed) {
+     uint32_t hits =
+-        resolve_fault_bound_hits_.fetch_add(1, std::memory_order_relaxed) + 1;
++        host_pause::Recent()
++            ? 0
++            : resolve_fault_bound_hits_.fetch_add(1, std::memory_order_relaxed) +
++                  1;
+     XELOGW(
+         "Metal: a CPU access of resolve output at 0x{:08X} waited {} ms for "
+         "submission {} (completed {}) and goes ahead without it",
+@@ -3150,7 +3156,13 @@
+   draw_util::GetScissor(regs, scissor);
+   uint32_t draw_resolution_scale_y =
+       texture_cache_ ? texture_cache_->draw_resolution_scale_y() : 1;
+-  return (scissor.offset[1] + scissor.extent[1]) * draw_resolution_scale_y;
++  uint32_t bottom = scissor.offset[1] + scissor.extent[1];
++  if (draw_rows::g_last < bottom) {
++    bottom = std::min(bottom,
++                      xe::round_up(draw_rows::g_last,
++                                   uint32_t(xenos::kEdramTileHeightSamples)));
++  }
++  return bottom * draw_resolution_scale_y;
+ }
+ 
+ void MetalCommandProcessor::ApplyViewportAndScissor(
+@@ -4581,6 +4593,7 @@
+     return nullptr;
+   }
+   current_command_buffer_->retain();
++  pass_timing::Watch(current_command_buffer_);
+   if (debug_labels_) {
+     current_command_buffer_->setLabel(
+         NS::String::string("XeniaCommandBuffer", NS::UTF8StringEncoding));
+@@ -5385,6 +5398,10 @@
+ }
+ 
+ void MetalCommandProcessor::EndCommandBuffer(CommandBufferKind next_kind) {
++  if (const int64_t held_ms = host_pause::Wait()) {
++    XELOGI("Metal: drawing goes on after {} ms away; {} command buffers failed",
++           held_ms, failed_command_buffers_.load(std::memory_order_relaxed));
++  }
+   // Before the commit: export output of this command buffer goes under the
+   // read watch while its owners can still name this submission.
+   FlushMemexportWatchRanges();
+@@ -6009,7 +6026,7 @@
+ }
+ 
+ #define COMMAND_PROCESSOR MetalCommandProcessor
+-#include "../pm4_command_processor_implement.h"
++#include "xenia/gpu/pm4_command_processor_implement.h"
+ #undef COMMAND_PROCESSOR
+ 
+ }  // namespace metal

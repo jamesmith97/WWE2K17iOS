@@ -1,11 +1,13 @@
 #import "background_shaders.h"
 #import <Foundation/Foundation.h>
 
+#include <algorithm>
 #include <chrono>
 #include <cstdint>
 #include <cstdlib>
 #include <format>
 #include <string>
+#include <string_view>
 #include <vector>
 
 #include <rex/app/title_app.h>
@@ -18,6 +20,12 @@
 #include "shader_store_seed.h"
 #include "game_overlay.h"
 #include "game_settings.h"
+#include "launcher.h"
+#include "app_log.h"
+#include "metal_functions.h"
+#include "external_screen.h"
+#include "mods.h"
+#include "reports.h"
 
 #include <SDL3/SDL_hints.h>
 #include <SDL3/SDL_main.h>
@@ -42,14 +50,9 @@ class Wwe2k17App final : public rex::app::TitleApp {
   }
 };
 
-// The direct Metal driver when the app bundles it, otherwise Vulkan on MoltenVK. Setting
-// WWE2K17_GPU=vulkan in the environment selects Vulkan either way.
+// The direct Metal driver, or else Vulkan on MoltenVK.
 void AppendGraphicsDriver(std::vector<std::string>& settings) {
-  NSString* metal = [NSBundle.mainBundle.privateFrameworksPath
-      stringByAppendingPathComponent:@"librexgpu-xenos-metal.dylib"];
-  const char* choice = std::getenv("WWE2K17_GPU");
-  const bool vulkan = choice && std::string(choice) == "vulkan";
-  if (!vulkan && [NSFileManager.defaultManager fileExistsAtPath:metal]) {
+  if (UsesMetalDriver()) {
     settings.emplace_back("--gpu.driver=metal");
     return;
   }
@@ -60,6 +63,13 @@ void AppendGraphicsDriver(std::vector<std::string>& settings) {
        }) {
     settings.emplace_back(setting);
   }
+}
+
+// Whether the command line already says which disc to run, so there is nothing to ask.
+bool NamesDisc(int argc, char** argv) {
+  return std::any_of(argv + std::min(argc, 1), argv + argc, [](const char* argument) {
+    return std::string_view(argument).starts_with("--title.game_root=");
+  });
 }
 
 }  // namespace
@@ -75,21 +85,43 @@ int main(int argc, char** argv) {
     }
 
     const std::string root(path);
+    std::string disc = root + "/WWE 2K17.iso";
+    StartAppLog(documents);
+    TuneForDevice();
+    // Before anything reads the preferences, which the player can change in the launcher.
+    Launcher* launcher = NamesDisc(argc, argv) ? nil : [Launcher launcher];
+    if (launcher) {
+      disc = [launcher waitForPlay].fileSystemRepresentation;
+    }
+    ApplyMods(documents);
+    disc = GameWithMods(documents, disc);
     std::vector<std::string> settings{
         "--app.root=" + root,
-        "--title.game_root=" + root + "/WWE 2K17.iso",
+        "--title.game_root=" + disc,
         "--ui.sdl.high_pixel_density=false",
         "--apu.driver=remoteio",
-        "--hid.shared_pads=true",
+        // Each pad is a player of its own, in the order they connect. The touch controls are
+        // always the first player's (runtime-patches/0021-second-pad.patch).
+        "--hid.shared_pads=false",
         // Xbox system dialogs (keyboard, message boxes) answer with their default instead of
         // showing the runtime's window, which touch and gamepad input do not reach.
         "--kernel.headless=true",
+        std::string("--log.file_name=") + AppLogFile().fileSystemRepresentation,
     };
     AppendGraphicsDriver(settings);
     AppendGraphicsPreferences(settings);
     for (int i = 1; i < argc; ++i) {
       settings.emplace_back(argv[i]);
     }
+    std::string chosen;
+    for (const std::string& setting : settings) {
+      chosen += " " + setting;
+    }
+    const char* metalOptions = std::getenv("REX_METAL_OPTIONS");
+    AppLogGame();
+    AppLog(@"starting the game:%s", chosen.c_str());
+    AppLog(@"Metal options: %s", metalOptions ? metalOptions : "none");
+    AppLog(@"picture: %@", PictureSummary());
     {
       const auto start = std::chrono::steady_clock::now();
       g_shader_store_seeding = shader_store::SeedFromBundle();
@@ -100,16 +132,31 @@ int main(int argc, char** argv) {
     }
     SDL_SetHint(SDL_HINT_ORIENTATIONS, "LandscapeLeft LandscapeRight");
     Wwe2k17App game;
+    bool launched = false;
     if (game.Init(rex::CLIArgList::Parse(settings))) {
       GameOverlay* overlay = nil;
+      ExternalScreen* tv = nil;
       if (const auto window = game.GetUI().GetNativeWindow();
           window && window->type == rex::NativeWindow::Type::kUIKit) {
         UIWindow* uiWindow = (__bridge UIWindow*)window->window;
         overlay = [[GameOverlay alloc] initWithGraphics:game.GetGraphics()];
         overlay.frame = uiWindow.bounds;
         [uiWindow addSubview:overlay];
+        // The layer's delegate is the view it belongs to.
+        const id picture = ((__bridge CALayer*)window->layer).delegate;
+        if ([picture isKindOfClass:UIView.class]) {
+          __weak GameOverlay* weakOverlay = overlay;
+          tv = [[ExternalScreen alloc] initWithPicture:picture
+                                                window:uiWindow
+                                               changed:^(BOOL onTV) { [weakOverlay setGameOnTV:onTV]; }];
+        }
       }
       if (game.LaunchTitle()) {
+        launched = true;
+        NoteGameRunning(true);
+        [launcher dismiss];
+        AppLogStatus(@"the game is running");
+        auto statusReport = std::chrono::steady_clock::now();
         auto audioReport = std::chrono::steady_clock::now();
         uint64_t audioUnderruns = 0;
         while (game.RunFrame()) {
@@ -128,11 +175,23 @@ int main(int argc, char** argv) {
               audioUnderruns = stats.underruns;
             }
             audioReport = now;
+            if (now - statusReport >= std::chrono::seconds(30)) {
+              AppLogStatus(@"playing");
+              statusReport = now;
+            }
           }
         }
       }
+      [tv stop];
       [overlay disconnect];
     }
-    return game.Shutdown();
+    NoteGameRunning(false);
+    AppLog(launched ? @"the game ended" : @"the game did not start");
+    const int status = game.Shutdown();
+    if (!launched && launcher) {
+      [launcher waitAfterFailure];
+      std::exit(1);
+    }
+    return status;
   }
 }

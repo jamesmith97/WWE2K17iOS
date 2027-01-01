@@ -89,14 +89,34 @@ inline std::vector<uint8_t> WholeFile(const std::vector<uint8_t>& data, bool sha
   return std::vector<uint8_t>(data.begin(), data.begin() + std::min(end, data.size()));
 }
 
-// <Caches>/rexgpu-xenos-metal, where the Metal driver keeps its cache; empty if there is none.
+// <Application Support>/rexgpu-xenos-metal, where the Metal driver keeps its cache; empty if there
+// is none. It was in <Caches> up to build 15, which iOS empties when it wants the space, and with it
+// everything recorded was lost. What is still there is moved.
 inline std::filesystem::path DriverCacheRoot() {
-  NSArray<NSString*>* caches =
-      NSSearchPathForDirectoriesInDomains(NSCachesDirectory, NSUserDomainMask, YES);
-  if (caches.count == 0) {
-    return {};
-  }
-  return std::filesystem::path(caches[0].fileSystemRepresentation) / "rexgpu-xenos-metal";
+  static const std::filesystem::path root = [] {
+    const auto folder = [](NSSearchPathDirectory directory) {
+      NSString* path = NSSearchPathForDirectoriesInDomains(directory, NSUserDomainMask, YES).firstObject;
+      return path ? std::filesystem::path(path.fileSystemRepresentation) / "rexgpu-xenos-metal"
+                  : std::filesystem::path();
+    };
+    const std::filesystem::path to = folder(NSApplicationSupportDirectory);
+    const std::filesystem::path from = folder(NSCachesDirectory);
+    if (to.empty()) {
+      return to;
+    }
+    std::error_code ec;
+    if (!std::filesystem::exists(to, ec)) {
+      std::filesystem::create_directories(to.parent_path(), ec);
+      std::filesystem::rename(from, to, ec);
+      std::filesystem::create_directories(to, ec);
+    }
+    // It can be recorded again, so it does not belong in the phone's backup.
+    [[NSURL fileURLWithPath:@(to.c_str()) isDirectory:YES] setResourceValue:@YES
+                                                                     forKey:NSURLIsExcludedFromBackupKey
+                                                                      error:nil];
+    return to;
+  }();
+  return root;
 }
 
 // The driver's store: <TITLE>.xsh and <TITLE>.metal.xpso.

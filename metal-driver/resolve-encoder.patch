@@ -1,0 +1,65 @@
+--- a/src/xenia/gpu/metal/metal_resolve_encoder.cc
++++ b/src/xenia/gpu/metal/metal_resolve_encoder.cc
+@@ -16,6 +16,8 @@
+ #include <utility>
+ #include <vector>
+ 
++#include "made_pipelines.h"
++
+ #include "xenia/base/assert.h"
+ #include "xenia/base/logging.h"
+ #include "xenia/base/math.h"
+@@ -436,6 +438,44 @@
+     }
+   }
+ 
++  // The pipelines earlier starts made while drawing. Only the formats of the
++  // pass's textures matter.
++  if (device_->supportsFamily(MTL::GPUFamilyApple4)) {
++    made_pipelines::MakeAgain(
++        "tile", 2, [this](const std::vector<uint32_t>& words) {
++          const uint64_t key = uint64_t(words[1]) << 32 | words[0];
++          const uint32_t kernel = uint32_t(key >> 42) & 15;
++          if (kernel >= uint32_t(TileResolveKernel::kCount)) {
++            return;
++          }
++          MTL::RenderPassDescriptor* pass =
++              MTL::RenderPassDescriptor::alloc()->init();
++          for (uint32_t i = 0; i < xenos::kMaxColorRenderTargets; ++i) {
++            const auto format = MTL::PixelFormat(key >> (10 * i) & 1023);
++            if (format == MTL::PixelFormatInvalid) {
++              continue;
++            }
++            MTL::TextureDescriptor* descriptor =
++                MTL::TextureDescriptor::alloc()->init();
++            descriptor->setPixelFormat(format);
++            descriptor->setWidth(1);
++            descriptor->setHeight(1);
++            descriptor->setUsage(MTL::TextureUsageRenderTarget);
++            descriptor->setStorageMode(MTL::StorageModePrivate);
++            MTL::Texture* texture = device_->newTexture(descriptor);
++            descriptor->release();
++            pass->colorAttachments()->object(i)->setTexture(texture);
++            if (texture) {
++              texture->release();
++            }
++          }
++          GetOrCreateTileResolvePipeline(
++              pass, uint32_t(key >> 40) & 3, TileResolveKernel(kernel),
++              uint32_t(key >> 46) & 15, uint32_t(key >> 50));
++          pass->release();
++        });
++  }
++
+   return true;
+ }
+ 
+@@ -1112,6 +1152,8 @@
+   if (it != tile_resolve_pipelines_.end()) {
+     return it->second;
+   }
++  const made_pipelines::Making making("tile",
++                                      {uint32_t(key), uint32_t(key >> 32)});
+ 
+   if (!tile_resolve_library_ && !tile_resolve_library_failed_) {
+     tile_resolve_library_ = CreateLibraryFromEmbeddedMetallib(
