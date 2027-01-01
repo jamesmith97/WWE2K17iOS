@@ -564,24 +564,32 @@ void AddSettingRow(UIStackView* rows, NSString* title, UIControl* control, bool 
 // The choice of a tone and a slider for each part of it. `peek` is called with the row in use, to
 // clear the rest of the panel off the picture, and with nil after.
 void AddToneRows(UIStackView* rows, void (^peek)(UIView* row)) {
-  UIButtonConfiguration* look = [UIButtonConfiguration grayButtonConfiguration];
-  look.image = [UIImage systemImageNamed:@"chevron.up.chevron.down"];
-  look.imagePlacement = NSDirectionalRectEdgeTrailing;
-  look.imagePadding = 6;
-  look.preferredSymbolConfigurationForImage =
-      [UIImageSymbolConfiguration configurationWithPointSize:11];
-  UIButton* presets = [UIButton buttonWithConfiguration:look primaryAction:nil];
-  presets.showsMenuAsPrimaryAction = YES;
-  AddSettingRow(rows, @"โทนภาพ", presets);
-
-  UIView* presetRow = rows.arrangedSubviews.lastObject;
-
   // Found by tag, so that the controls' own actions do not keep them alive.
   constexpr NSInteger kSliderTag = 100;
   constexpr NSInteger kNumberTag = 200;
+  constexpr NSInteger kPresetTag = 300;
+  constexpr NSInteger kNameTag = 400;
   __weak UIStackView* weakRows = rows;
-  __weak UIButton* weakPresets = presets;
-  __weak UIView* weakPresetRow = presetRow;
+
+  UILabel* title = [UILabel new];
+  title.text = @"โทนภาพ";
+  title.font = [UIFont preferredFontForTextStyle:UIFontTextStyleSubheadline];
+  title.textColor = UIColor.labelColor;
+  UILabel* name = [UILabel new];
+  name.tag = kNameTag;
+  name.font = title.font;
+  name.textColor = UIColor.secondaryLabelColor;
+  name.textAlignment = NSTextAlignmentRight;
+  UIStackView* heading = [[UIStackView alloc] initWithArrangedSubviews:@[title, name]];
+  [heading.heightAnchor constraintGreaterThanOrEqualToConstant:36].active = YES;
+  [rows addArrangedSubview:heading];
+  // Plain buttons, all in sight: a pull-down menu does not open over the running game.
+  UIStackView* presets = [UIStackView new];
+  presets.axis = UILayoutConstraintAxisVertical;
+  presets.spacing = 8;
+  [rows addArrangedSubview:presets];
+  __weak UIView* weakPresets = presets;
+
   void (^show)(void) = ^{
     const ToneValues values = SavedTone();
     for (size_t i = 0; i < values.size(); ++i) {
@@ -593,7 +601,14 @@ void AddToneRows(UIStackView* rows, void (^peek)(UIView* row)) {
       slider.accessibilityValue = [NSString stringWithFormat:@"%d", values[i]];
       number.text = [NSString stringWithFormat:values[i] ? @"%+d" : @"%d", values[i]];
     }
-    [weakPresets setTitle:ToneName(values) forState:UIControlStateNormal];
+    ((UILabel*)[weakRows viewWithTag:kNameTag]).text = ToneName(values);
+    for (size_t i = 0; i < std::size(kTonePresets); ++i) {
+      UIButton* button = (UIButton*)[weakRows viewWithTag:kPresetTag + NSInteger(i)];
+      const bool chosen = kTonePresets[i].values == values;
+      button.selected = chosen;
+      button.backgroundColor = chosen ? UIColor.systemOrangeColor
+                                      : [UIColor colorWithWhite:1 alpha:0.12];
+    }
   };
 
   for (size_t i = 0; i < std::size(kToneParts); ++i) {
@@ -629,22 +644,37 @@ void AddToneRows(UIStackView* rows, void (^peek)(UIView* row)) {
                          UIControlEventTouchCancel];
   }
 
-  NSMutableArray<UIAction*>* choices = [NSMutableArray array];
-  for (const TonePreset& preset : kTonePresets) {
-    const ToneValues values = preset.values;
-    [choices addObject:[UIAction actionWithTitle:preset.title
-                                           image:nil
-                                      identifier:nil
-                                         handler:^(UIAction*) {
-      SaveTone(values);
+  constexpr size_t kPresetsInRow = 4;
+  UIStackView* line = nil;
+  for (size_t i = 0; i < std::size(kTonePresets); ++i) {
+    if (i % kPresetsInRow == 0) {
+      line = [UIStackView new];
+      line.distribution = UIStackViewDistributionFillEqually;
+      line.spacing = 8;
+      [presets addArrangedSubview:line];
+    }
+    UIButton* button = [UIButton buttonWithType:UIButtonTypeCustom];
+    button.tag = kPresetTag + NSInteger(i);
+    button.layer.cornerRadius = 10;
+    button.titleLabel.font = [UIFont systemFontOfSize:14 weight:UIFontWeightMedium];
+    button.titleLabel.adjustsFontSizeToFitWidth = YES;
+    [button setTitle:kTonePresets[i].title forState:UIControlStateNormal];
+    [button setTitleColor:UIColor.whiteColor forState:UIControlStateNormal];
+    [button setTitleColor:UIColor.blackColor forState:UIControlStateSelected];
+    [button.heightAnchor constraintEqualToConstant:40].active = YES;
+    [button addAction:[UIAction actionWithHandler:^(UIAction*) {
+      SaveTone(kTonePresets[i].values);
       show();
       ApplyTone();
-      peek(weakPresetRow);
+      peek(weakPresets);
       dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 1500 * NSEC_PER_MSEC),
                      dispatch_get_main_queue(), ^{ peek(nil); });
-    }]];
+    }] forControlEvents:UIControlEventTouchUpInside];
+    [line addArrangedSubview:button];
   }
-  presets.menu = [UIMenu menuWithChildren:choices];
+  while (line.arrangedSubviews.count < kPresetsInRow) {
+    [line addArrangedSubview:[UIView new]];
+  }
   show();
 }
 
