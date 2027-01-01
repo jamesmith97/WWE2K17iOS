@@ -74,6 +74,7 @@ def main() -> int:
         write_if_changed(work_dir / "src/game_fixes.cpp", (PROJECT / "game_fixes.cpp").read_bytes())
         write_if_changed(work_dir / "src/body_status.h", (PROJECT / "body_status.h").read_bytes())
         write_if_changed(work_dir / "src/hair_swing.h", (PROJECT / "hair_swing.h").read_bytes())
+        write_if_changed(work_dir / "src/roster_slots.h", (PROJECT / "roster_slots.h").read_bytes())
         write_if_changed(work_dir / "src/renderer_options.h", (PROJECT / "renderer_options.h").read_bytes())
     except (OSError, ValueError) as exc:
         parser.exit(1, f"FAIL WWE 2K17: {exc}\n")
